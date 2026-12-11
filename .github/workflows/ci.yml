@@ -15,6 +15,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
+      - name: guardmeerkat passes its own checks
+        run: |
+          python skills/guardmeerkat/scripts/scan.py .
+          python skills/guardmeerkat/scripts/skillscan.py .
   action:
     runs-on: ubuntu-latest
     steps:

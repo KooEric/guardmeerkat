@@ -25,7 +25,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, asdict, field
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 SKIP_DIRS = {
     ".git", "node_modules", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".output",
@@ -89,7 +89,7 @@ def list_files(root: str) -> tuple[list[str], set[str] | None]:
 
 def is_text_candidate(rel: str) -> bool:
     base = os.path.basename(rel)
-    if base.startswith(".env") or base in {"firestore.rules", "storage.rules", "database.rules.json", "Dockerfile"}:
+    if base.startswith(".env") or base in {"firestore.rules", "storage.rules", "database.rules.json", "Dockerfile", "requirements.txt"}:
         return True
     return os.path.splitext(base)[1].lower() in TEXT_EXT
 
@@ -198,6 +198,12 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         "firebase": "firebase" in pkg or any(f.endswith(".rules") for f in contents),
         "stripe": "stripe" in pkg.lower(),
         "llm": any(x in pkg for x in ('"openai"', '"@anthropic-ai/sdk"', '"ai"', '"@google/generative-ai"', '"groq-sdk"')),
+        "clerk": "@clerk/" in pkg,
+        "authjs": '"next-auth"' in pkg or '"@auth/' in pkg,
+        "convex": '"convex"' in pkg,
+        "prisma": '"prisma"' in pkg or '"@prisma/client"' in pkg,
+        "django": any(os.path.basename(f) == "manage.py" for f in contents),
+        "fastapi": any("fastapi" in contents[f].lower() for f in contents if os.path.basename(f) in ("requirements.txt", "pyproject.toml")),
         "git": tracked is not None,
     }
 
@@ -343,7 +349,8 @@ def scan(root: str) -> tuple[list[Finding], dict]:
             for m in re.finditer(r"(\$queryRawUnsafe|\$executeRawUnsafe|sql\.raw|\.raw)\s*\(\s*`[^`]*\$\{|"
                                  r"\.(?:query|execute)\s*\(\s*`[^`]*\$\{|"
                                  r"\.(?:execute|executescript)\s*\(\s*f[\"'][^\"']*\{|"
-                                 r"\.(?:execute)\s*\(\s*[\"'][^\"']*[\"']\s*(?:%|\+)\s*\w", t):
+                                 r"\.(?:execute)\s*\(\s*[\"'][^\"']*[\"']\s*(?:%|\+)\s*\w|"
+                                 r"\$(?:queryRawUnsafe|executeRawUnsafe)\s*\(\s*(?:[\"'][^\"']*[\"']\s*\+|[A-Za-z_]\w*\s*[,)])", t):
                 stmt = line_text(t, line_of(t, m.start()))
                 interp = re.findall(r"(\w+)\s+\$?\{[^}]*\}", stmt)
                 if interp and all(w.lower() in ("from", "into", "table", "join", "update", "exists", "view", "index") for w in interp):
@@ -366,7 +373,69 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     "If the env var is missing in production, tokens are signed with a guessable secret and can be forged.",
                     "Fail fast when the secret is missing instead of falling back.")
 
+        # PF016: Django settings
+        base = os.path.basename(low)
+        if not ex and low.endswith(".py") and (base.startswith("settings") or "/settings/" in low):
+            for m in re.finditer(r"^SECRET_KEY\s*=\s*[\"']([^\"']{12,})[\"']", t, re.M):
+                if PLACEHOLDER.search(m.group(1)):
+                    continue
+                add("PF016", "Django SECRET_KEY is hardcoded", "high", "confirmed", rel, line_of(t, m.start()),
+                    "Whoever reads the repo can forge session cookies and password-reset links.",
+                    "`SECRET_KEY = os.environ['DJANGO_SECRET_KEY']`, then rotate the old value.")
+            for m in re.finditer(r"^ALLOWED_HOSTS\s*=\s*\[\s*[\"']\*[\"']\s*\]", t, re.M):
+                add("PF016", "Django ALLOWED_HOSTS accepts any host", "medium", "needs_validation", rel, line_of(t, m.start()),
+                    "Enables Host-header attacks (poisoned password-reset links, cache poisoning).",
+                    "List your real domains.")
+
+        # PF017: CSRF switched off on a Django view
+        if not ex and low.endswith(".py"):
+            for m in re.finditer(r"^\s*@csrf_exempt\b", t, re.M):
+                add("PF017", "CSRF protection switched off for this view", "medium", "needs_validation", rel, line_of(t, m.start()),
+                    "Fine for a webhook that verifies a signature. On a cookie-authenticated view, any website can act as the logged-in user.",
+                    "Remove `@csrf_exempt`, or verify the caller's signature inside the view.")
+
+        # PF018: Convex function callable by anyone
+        if not ex and (low.startswith("convex/") or "/convex/" in low) and "_generated" not in low and low.endswith((".ts", ".js")):
+            if not re.search(r"getUserIdentity|getAuthUserId|ctx\.auth|requireUser|requireAuth|getCurrentUser|authComponent|assertAuth|withAuth", t):
+                m = re.search(r"export\s+const\s+\w+\s*=\s*(mutation|action)\s*\(", t) or re.search(r"export\s+const\s+\w+\s*=\s*(query)\s*\(", t)
+                if m:
+                    write_fn = m.group(1) != "query"
+                    add("PF018", f"Convex {m.group(1)} with no auth check in this file", "high" if write_fn else "medium", "needs_validation",
+                        rel, line_of(t, m.start()),
+                        "Every exported query/mutation/action is a public endpoint: anyone can call it with any arguments.",
+                        "Start the handler with `const user = await ctx.auth.getUserIdentity(); if (!user) throw ...`, or make it `internalMutation`.")
+
+        # PF019: Clerk middleware that protects nothing
+        if not ex and re.fullmatch(r"(src/)?(middleware|proxy)\.(ts|js|mjs)", low) and "clerkMiddleware" in t:
+            if not re.search(r"\.protect\s*\(|createRouteMatcher|redirectToSignIn|auth\(\)\.userId|userId", t):
+                m = re.search(r"clerkMiddleware\s*\(", t)
+                add("PF019", "Clerk middleware does not protect any route", "medium", "needs_validation", rel, line_of(t, m.start()),
+                    "`clerkMiddleware()` on its own leaves every route public. That is safe only if each page and API route checks `auth()` itself.",
+                    "Add `createRouteMatcher([...])` and `await auth.protect()` for the private routes.")
+
+        # PF020: secret baked into a mobile app's config
+        if not ex and base in ("app.json", "app.config.js", "app.config.ts", "eas.json"):
+            for m in re.finditer(r"[\"']?([A-Za-z0-9_]*(?:SECRET|PRIVATE_KEY|SERVICE_ROLE)[A-Za-z0-9_]*)[\"']?\s*:\s*[\"']([^\"'$\s]{16,})[\"']", t, re.I):
+                if PLACEHOLDER.search(m.group(2)):
+                    continue
+                add("PF020", f"Secret `{m.group(1)}` is baked into the mobile app", "high", "confirmed", rel, line_of(t, m.start()),
+                    "Everything in the app config ships inside the app binary; anyone can unzip it and read the value.",
+                    "Keep the secret on a server (edge function) and have the app call that instead.")
+
+        # PF021: JWT accepted without checking its signature
+        if not ex and not low.endswith((".md", ".json")):
+            for m in re.finditer(r"verify_signature[\"']?\s*:\s*False|algorithms\s*[:=]\s*\[\s*[\"']none[\"']|jwt\.decode\([^)\n]*verify\s*=\s*False", t):
+                add("PF021", "Token accepted without verifying its signature", "high", "needs_validation", rel, line_of(t, m.start()),
+                    "If this token decides who the user is, anyone can write their own token and log in as anybody.",
+                    "Verify the signature with the issuer's key and a fixed algorithm list.")
+
         # PF010: CORS wildcard with credentials
+        if not ex and low.endswith(".py") and re.search(r"allow_credentials\s*=\s*True", t):
+            m = re.search(r"allow_origins\s*=\s*\[\s*[\"']\*[\"']\s*\]|allow_origin_regex\s*=\s*[\"']\.\*[\"']", t)
+            if m:
+                add("PF010", "CORS allows any origin with credentials", "high", "needs_validation", rel, line_of(t, m.start()),
+                    "Any website can make logged-in requests to your API on behalf of your users.",
+                    "Allow-list your own origins explicitly.")
         if not ex and re.search(r"credentials\s*:\s*true|Allow-Credentials['\"]?\s*[,:]\s*['\"]?true", t, re.I):
             m = re.search(r"origin\s*:\s*(?:true|['\"]\*['\"])|Allow-Origin['\"]?\s*[,:]\s*['\"]\*", t)
             if m:
@@ -605,6 +674,7 @@ def main(argv=None) -> int:
     ap.add_argument("--min-severity", default="low", choices=list(SEV_ORDER))
     ap.add_argument("--history", action="store_true", help="also look for secrets that were committed and later deleted")
     ap.add_argument("--sarif", dest="sarif_out", help="write findings as SARIF 2.1.0 (GitHub code scanning)")
+    ap.add_argument("--baseline", help="a report saved earlier with --json; shows what was fixed, what is left and what is new")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.path)
@@ -622,6 +692,21 @@ def main(argv=None) -> int:
     report = {"tool": "guardmeerkat", "version": VERSION, "verdict": verdict, "stack": {k: v for k, v in project.items() if v},
               "counts": {s: sum(1 for f in findings if f.severity == s) for s in SEV_ORDER},
               "findings": [asdict(f) for f in findings]}
+    compare = None
+    if a.baseline:
+        try:
+            with open(a.baseline, encoding="utf-8") as fh:
+                before = json.load(fh)
+        except (OSError, ValueError) as e:
+            print(f"cannot read baseline {a.baseline}: {e}", file=sys.stderr)
+            return 2
+        old = {f["fingerprint"]: f for f in before.get("findings", [])}
+        now = {f.fingerprint for f in findings}
+        compare = {"before_verdict": before.get("verdict"), "after_verdict": verdict,
+                   "fixed": [f for fp, f in old.items() if fp not in now],
+                   "remaining": [asdict(f) for f in findings if f.fingerprint in old],
+                   "new": [asdict(f) for f in findings if f.fingerprint not in old]}
+        report["compare"] = compare
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
@@ -635,6 +720,13 @@ def main(argv=None) -> int:
             tag = "" if f.confidence == "confirmed" else " (verify)"
             loc = f"{f.file}:{f.line}" if f.line else f.file
             print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {loc}  {f.evidence}\n             fix: {f.fix}  #{f.fingerprint}")
+    if compare and not a.quiet:
+        print(f"\nBefore: {compare['before_verdict']}  ->  After: {verdict}")
+        print(f"  fixed {len(compare['fixed'])}, remaining {len(compare['remaining'])}, new {len(compare['new'])}")
+        for f in compare["fixed"]:
+            print(f"  ✓ fixed   {f['rule']} {f['title']}  ({f['file']})")
+        for f in compare["new"]:
+            print(f"  ! new     {f['rule']} {f['title']}  ({f['file']}:{f['line']})")
     return 1 if nogo else 0
 
 

@@ -48,8 +48,9 @@ Repositories are not named here; owners of the affected ones should be told priv
 
 **Sample.** Run 1 was picked by search terms, so this one removes the picking. `sample.py` draws
 30 days at random (fixed seed) between 2026-06-01 and 2026-11-30, lists every public TypeScript
-repository created on those days that matches "supabase" (4,384 repos), drops the ones used in
-run 1 and those under 50 KB or over 200 MB, and draws 400 at random. All 400 cloned and scanned;
+repository created on those days that matches "supabase" (4,384 repos), drops those under 50 KB
+or over 200 MB, and draws 400 at random. (The actual draw also excluded the repos already used in
+run 1; that list is not published, so a re-run of the script differs by a few repos.) All 400 cloned and scanned;
 the scanner recognised a Supabase app in 351 of them.
 
 **Verdicts.**

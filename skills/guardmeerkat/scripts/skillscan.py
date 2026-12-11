@@ -26,7 +26,7 @@ import re
 import sys
 from dataclasses import dataclass, asdict
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SEV_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 TEXT_EXT = {".md", ".mdx", ".json", ".yaml", ".yml", ".toml", ".sh", ".bash", ".zsh", ".js", ".cjs",
             ".mjs", ".ts", ".py", ".ps1", ".rb", ".txt"}

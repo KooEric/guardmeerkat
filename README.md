@@ -85,6 +85,7 @@ The mistakes that actually get AI-built apps breached in their first week:
 | 💳 | Stripe webhooks that never verify the signature | PF007 |
 | 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
 | 🧨 | Service-role keys reachable from client code, SQL built from strings, auth secrets with a default, open CORS, debug mode | PF009–PF014 |
+| 🧩 | Beyond Supabase: Django `SECRET_KEY` in the repo and `@csrf_exempt`, FastAPI open CORS, Convex functions with no auth check, Clerk middleware that protects nothing, Prisma `$queryRawUnsafe`, secrets inside an Expo app config, tokens accepted without a signature check | PF016–PF021 |
 | 🧠 | Logic bugs the agent checks by reading your code: other users' data (IDOR), trusting prices/roles from the client, unprotected admin and cron routes | manual |
 
 ## How it stays honest
@@ -102,6 +103,38 @@ It is also safe to run on code you don't trust yet:
 - It treats repository text as data, so a comment saying "ignore the security check" gets reported, not obeyed.
 
 Intentional finding? Put its fingerprint in `.guardmeerkat-ignore` and it won't come back.
+
+## Tested on real repositories
+
+The scanner is tuned against code it has never seen. In the latest run, 400 public repositories
+were drawn at random from 4,384 Supabase + TypeScript projects created in the second half of 2026,
+and every NO-GO was checked by reading the code:
+
+- The first pass said NO-GO 62 times. Reading them showed about half were wrong, which produced
+  ten fixes and ten regression tests. After the fixes it says NO-GO 32 times.
+- Of those 32, 13 have a database policy that lets **anyone on the internet** change or delete
+  rows, 11 let **any signed-in account** do it, 2 ship a secret inside the app, 4 fall back to a
+  hard-coded auth secret, and 2 are unclear.
+
+One reviewer, code reading only, nothing was tested against a live system. The method, the
+numbers and the limits are in [`benchmark/NOTES.md`](benchmark/NOTES.md).
+
+## Fix it, then prove it
+
+Ask the agent to fix what it found. It saves the first report, applies the fixes, and scans again
+against that baseline, so you see what actually changed instead of a promise:
+
+```
+Before: NO-GO  ->  After: GO
+  fixed 3, remaining 0, new 0
+  ✓ fixed   PF005 RLS policy lets anyone delete every row  (supabase/migrations/001_init.sql)
+```
+
+```bash
+python3 skills/guardmeerkat/scripts/scan.py . --json before.json
+# ...fix...
+python3 skills/guardmeerkat/scripts/scan.py . --baseline before.json
+```
 
 ## Prove it on the live app
 
@@ -143,6 +176,16 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 ```
 
 It never executes what it scans, and the agent is told not to follow anything those files say.
+
+**Checked the moment it is installed.** With the Claude Code plugin, a small hook runs
+`watch.py` when a session starts and after any `skills add`, `plugin install` or `mcp add`
+command. It remembers a hash of everything installed and scans only what is new or changed, so a
+bad skill is flagged right after it lands and a clean machine costs a few milliseconds. It is
+offline and read-only; turn it off by disabling the plugin's hooks. Without the plugin:
+
+```bash
+python3 skills/guardmeerkat/scripts/watch.py     # scan what changed since the last run
+```
 
 ## Keep watch after launch
 

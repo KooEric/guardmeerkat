@@ -21,7 +21,7 @@ may not be a security expert. Your output is a **GO / NO-GO verdict** and a shor
 
 ### 1. Scan
 
-Run the bundled scanner from the project root (Python 3.9+, no installs needed):
+Run the bundled scanner from the project root (Python 3, no installs needed):
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR:-.}/scripts/scan.py" . --json /tmp/guardmeerkat.json

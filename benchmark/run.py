@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run kneepads over a list of public repos and aggregate the results.
+"""Run guardmeerkat over a list of public repos and aggregate the results.
 
 Usage:  python3 benchmark/run.py benchmark/repos.txt
 repos.txt: one `owner/repo` per line (# comments allowed).
@@ -12,7 +12,7 @@ with an unfixed leak.
 import collections, json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCAN = os.path.join(HERE, "..", "skills", "kneepads", "scripts", "scan.py")
+SCAN = os.path.join(HERE, "..", "skills", "guardmeerkat", "scripts", "scan.py")
 WORK = os.path.join(HERE, "work")
 
 

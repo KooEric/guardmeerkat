@@ -1,5 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-  <rect width="96" height="96" rx="20" fill="#0f172a"/>
-  <path d="M48 14 76 25v22c0 17-11.500 29.500-28 35-16.500-5.500-28-18-28-35V25z" fill="#22c55e"/>
-  <path d="m36 48 9 9 16-18" fill="none" stroke="#0f172a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs><clipPath id="c"><rect width="96" height="96" rx="20"/></clipPath></defs>
+  <g clip-path="url(#c)">
+    <rect width="96" height="96" fill="#0f172a"/>
+    <circle cx="48" cy="46" r="34" fill="#1e293b"/>
+    <ellipse cx="48" cy="74" rx="17" ry="30" fill="#d6a868"/>
+    <ellipse cx="48" cy="78" rx="10" ry="24" fill="#f3e2c0"/>
+    <ellipse cx="38.500" cy="66" rx="3.200" ry="9" fill="#b98a4e" transform="rotate(14 38.500 66)"/>
+    <ellipse cx="57.500" cy="66" rx="3.200" ry="9" fill="#b98a4e" transform="rotate(-14 57.500 66)"/>
+    <circle cx="34.500" cy="27" r="4.200" fill="#3b2a1a"/>
+    <circle cx="61.500" cy="27" r="4.200" fill="#3b2a1a"/>
+    <ellipse cx="48" cy="34" rx="15" ry="13" fill="#d6a868"/>
+    <ellipse cx="41.500" cy="32.500" rx="4.800" ry="3.800" fill="#3b2a1a" transform="rotate(-12 41.500 32.500)"/>
+    <ellipse cx="54.500" cy="32.500" rx="4.800" ry="3.800" fill="#3b2a1a" transform="rotate(12 54.500 32.500)"/>
+    <circle cx="42" cy="32" r="1.300" fill="#f8fafc"/>
+    <circle cx="55" cy="32" r="1.300" fill="#f8fafc"/>
+    <ellipse cx="48" cy="40.500" rx="5.500" ry="4.500" fill="#f3e2c0"/>
+    <ellipse cx="48" cy="38.800" rx="2.300" ry="1.700" fill="#3b2a1a"/>
+  </g>
 </svg>

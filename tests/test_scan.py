@@ -1,4 +1,4 @@
-"""Tests for kneepads's scanner. Run: python3 -m unittest discover -s tests
+"""Tests for guardmeerkat's scanner. Run: python3 -m unittest discover -s tests
 
 Fake secrets are assembled at runtime so that this repository never contains
 strings that look like live keys (and secret scanners don't flag it).
@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCAN = os.path.join(HERE, "..", "skills", "kneepads", "scripts", "scan.py")
+SCAN = os.path.join(HERE, "..", "skills", "guardmeerkat", "scripts", "scan.py")
 
 
 def fake_jwt(role):
@@ -118,7 +118,7 @@ class ScanTests(unittest.TestCase):
             vulnerable_app(root)
             _, rep = run(root)
             fps = [f["fingerprint"] for f in rep["findings"]]
-            write(root, ".kneepads-ignore", "\n".join(fps) + "\n")
+            write(root, ".guardmeerkat-ignore", "\n".join(fps) + "\n")
             code, rep2 = run(root)
             self.assertEqual(rep2["findings"], [])
             self.assertEqual(code, 0)

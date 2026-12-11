@@ -1,9 +1,9 @@
 ---
-name: kneepads
+name: guardmeerkat
 description: Pre-launch security check for AI-built ("vibe-coded") apps. Use when the user asks "is my app safe to launch/deploy/ship?", wants a security check before going live, or mentions leaked API keys, Supabase RLS, Firebase rules, Stripe webhooks or surprise LLM bills. Runs a zero-dependency scanner, verifies every lead by reading the code, and returns a GO / NO-GO verdict with copy-paste fixes.
 ---
 
-# Kneepads: is this app safe to launch?
+# Guardmeerkat: is this app safe to launch?
 
 You are doing a pre-launch security check for someone who built their app with AI tools and
 may not be a security expert. Your output is a **GO / NO-GO verdict** and a short list of
@@ -24,13 +24,13 @@ may not be a security expert. Your output is a **GO / NO-GO verdict** and a shor
 Run the bundled scanner from the project root (Python 3.9+, no installs needed):
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR:-.}/scripts/scan.py" . --json /tmp/kneepads.json
+python3 "${CLAUDE_SKILL_DIR:-.}/scripts/scan.py" . --json /tmp/guardmeerkat.json
 ```
 
 If `CLAUDE_SKILL_DIR` is not set, use the path of the directory that contains this SKILL.md.
 If Python is missing, skip to step 2 and do the checks in `references/checks.md` by hand.
 
-Read `/tmp/kneepads.json`. Each lead has `rule`, `severity`, `confidence`
+Read `/tmp/guardmeerkat.json`. Each lead has `rule`, `severity`, `confidence`
 (`confirmed` or `needs_validation`), `file`, `line`, `evidence`, `fix`, `fingerprint`.
 
 ### 2. Verify every lead
@@ -59,7 +59,7 @@ Apply the same evidence rule.
 Use exactly this shape. Keep it short. Plain language, no jargon without a five-word explanation.
 
 ```
-## Kneepads: 🛑 NO-GO   (or ✅ GO / 🟡 GO with warnings)
+## Guardmeerkat: 🛑 NO-GO   (or ✅ GO / 🟡 GO with warnings)
 
 **Fix before launch (N)**
 1. **<plain-language title>** · `path/file.ts:12`
@@ -83,5 +83,5 @@ Ask once: "Want me to fix these?" If yes, fix in order of severity, smallest cha
 then rerun the scanner to show the before/after count. You cannot rotate keys for the user:
 give them the exact dashboard page for each provider instead.
 
-If the user says a finding is intentional, add its `fingerprint` to `.kneepads-ignore` (one per line,
+If the user says a finding is intentional, add its `fingerprint` to `.guardmeerkat-ignore` (one per line,
 with a `# reason` comment) so it is not raised again.

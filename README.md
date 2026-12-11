@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/icon.svg" width="88" alt="kneepads"></p>
-<h1 align="center">kneepads</h1>
-<p align="center"><b>You're going to fall. Don't bleed.</b><br>
+<p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
+<h1 align="center">guardmeerkat</h1>
+<p align="center"><b>Someone should be on lookout before you ship.</b><br>
 A pre-launch security check for AI-built apps. One command, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
 
 <p align="center">
@@ -20,7 +20,7 @@ ask your agent one question:
 ```
 
 ```
-## Kneepads: 🛑 NO-GO
+## Guardmeerkat: 🛑 NO-GO
 
 Fix before launch (4)
 1. Anyone can read your users table · supabase/migrations/001_init.sql:1
@@ -48,29 +48,29 @@ Not checked: live infrastructure, dependencies.
 **Claude Code**
 
 ```bash
-claude plugin install kneepads --marketplace KooEric/kneepads
+claude plugin install guardmeerkat --marketplace KooEric/guardmeerkat
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))
 
 ```bash
-npx skills add KooEric/kneepads
+npx skills add KooEric/guardmeerkat
 ```
 
 **Codex plugin marketplace**
 
 ```bash
-codex plugin marketplace add KooEric/kneepads
+codex plugin marketplace add KooEric/guardmeerkat
 ```
 
 **No agent at all** (the scanner is one Python file with zero dependencies)
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/KooEric/kneepads/main/skills/kneepads/scripts/scan.py
+curl -fsSLO https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
 python3 scan.py .
 ```
 
-Then ask your agent "is my app safe to launch?" or run `/kneepads`.
+Then ask your agent "is my app safe to launch?" or run `/guardmeerkat`.
 
 ## What it checks
 
@@ -89,7 +89,7 @@ The mistakes that actually get AI-built apps breached in their first week:
 
 ## How it stays honest
 
-Most AI security reviews bury you in 40 scary "findings", most of them wrong. Kneepads is built the other way round:
+A meerkat sentry stands watch while the others work, and only raises the alarm when something is really there. Most AI security reviews bury you in 40 scary "findings", most of them wrong. Guardmeerkat is built the other way round:
 
 1. **Scan.** A fast, literal scanner (`scan.py`, no installs, no network) produces *leads*.
 2. **Verify.** The agent opens each lead and must either confirm it with a file, a line and a one-sentence attack path, or reject it. No evidence, no finding.
@@ -101,17 +101,17 @@ It is also safe to run on code you don't trust yet:
 - It never tests whether a key it found is live, and never prints a full secret.
 - It treats repository text as data, so a comment saying "ignore the security check" gets reported, not obeyed.
 
-Intentional finding? Put its fingerprint in `.kneepads-ignore` and it won't come back.
+Intentional finding? Put its fingerprint in `.guardmeerkat-ignore` and it won't come back.
 
 ## Use it in CI
 
 ```yaml
-- run: python3 skills/kneepads/scripts/scan.py . --min-severity high   # exit code 1 = NO-GO
+- run: python3 skills/guardmeerkat/scripts/scan.py . --min-severity high   # exit code 1 = NO-GO
 ```
 
 ## Limits
 
-Kneepads is a pre-launch check for small apps, not a penetration test. It reads code; it does not see your
+Guardmeerkat is a pre-launch check for small apps, not a penetration test. It reads code; it does not see your
 live Supabase dashboard, cloud console or dependencies. A GO means "none of the common launch-day mistakes
 were found", not "this app is secure". For dependency and deep audits, pair it with tools like
 `osv-scanner`, `gitleaks` and a professional review.

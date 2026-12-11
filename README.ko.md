@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/icon.svg" width="88" alt="kneepads"></p>
-<h1 align="center">kneepads</h1>
-<p align="center"><b>어차피 넘어집니다. 다치지만 마세요.</b><br>
+<p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
+<h1 align="center">guardmeerkat</h1>
+<p align="center"><b>출시 전에 누군가는 보초를 서야 합니다.</b><br>
 AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-GO 판정, 그리고 코드에서 실제로 확인된 문제만 알려 줍니다.</p>
 
 <p align="center"><a href="README.md">English</a></p>
@@ -18,25 +18,25 @@ Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올�
 **Claude Code**
 
 ```bash
-claude plugin install kneepads --marketplace KooEric/kneepads
+claude plugin install guardmeerkat --marketplace KooEric/guardmeerkat
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot 등** ([skills CLI](https://skills.sh) 사용)
 
 ```bash
-npx skills add KooEric/kneepads
+npx skills add KooEric/guardmeerkat
 ```
 
 **Codex 플러그인 마켓플레이스**
 
 ```bash
-codex plugin marketplace add KooEric/kneepads
+codex plugin marketplace add KooEric/guardmeerkat
 ```
 
 **에이전트 없이** (스캐너는 의존성 없는 파이썬 파일 하나입니다)
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/KooEric/kneepads/main/skills/kneepads/scripts/scan.py
+curl -fsSLO https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
 python3 scan.py .
 ```
 
@@ -55,7 +55,7 @@ python3 scan.py .
 
 ## 왜 믿을 수 있나요
 
-대부분의 AI 보안 리뷰는 무서운 "발견" 40개를 쏟아내고 그중 다수가 틀립니다. Kneepads는 반대로 동작합니다.
+대부분의 AI 보안 리뷰는 무서운 "발견" 40개를 쏟아내고 그중 다수가 틀립니다. Guardmeerkat는 반대로 동작합니다.
 
 1. **스캔**: 빠르고 단순한 스캐너(`scan.py`, 설치와 네트워크 불필요)가 의심 지점을 찾습니다.
 2. **검증**: 에이전트가 의심 지점을 하나씩 열어 파일, 줄 번호, 한 문장짜리 공격 경로로 확인하거나 기각합니다. 증거가 없으면 보고하지 않습니다.
@@ -65,7 +65,7 @@ python3 scan.py .
 
 ## 한계
 
-Kneepads는 작은 앱을 위한 출시 전 점검이지 모의 해킹이 아닙니다. 코드만 읽으며, 실제 Supabase 대시보드나 클라우드 설정, 의존성은 보지 않습니다. GO는 "흔한 출시 초기 실수가 발견되지 않았다"는 뜻이지 "이 앱은 안전하다"는 뜻이 아닙니다.
+Guardmeerkat는 작은 앱을 위한 출시 전 점검이지 모의 해킹이 아닙니다. 코드만 읽으며, 실제 Supabase 대시보드나 클라우드 설정, 의존성은 보지 않습니다. GO는 "흔한 출시 초기 실수가 발견되지 않았다"는 뜻이지 "이 앱은 안전하다"는 뜻이 아닙니다.
 
 ## 라이선스
 

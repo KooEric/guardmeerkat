@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""kneepads scan: zero-dependency pre-launch security scanner for AI-built apps.
+"""guardmeerkat scan: zero-dependency pre-launch security scanner for AI-built apps.
 
 Finds the mistakes that get vibe-coded apps breached on launch day:
 leaked keys, open Supabase/Firebase data, unverified payment webhooks,
@@ -399,7 +399,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
 
 
 def load_ignore(root: str) -> set[str]:
-    p = os.path.join(root, ".kneepads-ignore")
+    p = os.path.join(root, ".guardmeerkat-ignore")
     out = set()
     if os.path.exists(p):
         for ln in open(p, encoding="utf-8"):
@@ -426,7 +426,7 @@ def main(argv=None) -> int:
     findings = [f for f in findings if f.fingerprint not in ignored and SEV_ORDER[f.severity] >= SEV_ORDER[a.min_severity]]
     nogo = any(f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2 for f in findings)
     verdict = "NO-GO" if nogo else ("CHECK" if findings else "GO")
-    report = {"tool": "kneepads", "version": VERSION, "verdict": verdict, "stack": {k: v for k, v in project.items() if v},
+    report = {"tool": "guardmeerkat", "version": VERSION, "verdict": verdict, "stack": {k: v for k, v in project.items() if v},
               "counts": {s: sum(1 for f in findings if f.severity == s) for s in SEV_ORDER},
               "findings": [asdict(f) for f in findings]}
     if a.json_out:
@@ -434,7 +434,7 @@ def main(argv=None) -> int:
             json.dump(report, fh, indent=2)
     if not a.quiet:
         icon = {"NO-GO": "🛑", "CHECK": "🟡", "GO": "✅"}[verdict]
-        print(f"{icon} kneepads {VERSION}: {verdict}  ({len(findings)} findings; stack: {', '.join(report['stack']) or 'unknown'})")
+        print(f"{icon} guardmeerkat {VERSION}: {verdict}  ({len(findings)} findings; stack: {', '.join(report['stack']) or 'unknown'})")
         for f in findings:
             tag = "" if f.confidence == "confirmed" else " (verify)"
             print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.file}:{f.line}  {f.evidence}\n             fix: {f.fix}  #{f.fingerprint}")

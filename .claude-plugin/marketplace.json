@@ -1,10 +1,10 @@
 {
-  "name": "kneepads",
+  "name": "guardmeerkat",
   "description": "Pre-launch security check for AI-built apps",
   "owner": { "name": "KooEric" },
   "plugins": [
     {
-      "name": "kneepads",
+      "name": "guardmeerkat",
       "source": "./",
       "description": "Is your vibe-coded app safe to launch? Verified findings only, GO / NO-GO verdict, copy-paste fixes."
     }

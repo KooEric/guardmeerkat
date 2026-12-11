@@ -1,11 +1,11 @@
 {
-  "name": "kneepads",
-  "displayName": "Kneepads",
+  "name": "guardmeerkat",
+  "displayName": "Guardmeerkat",
   "description": "Pre-launch security check for AI-built apps: leaked keys, open Supabase/Firebase data, unverified Stripe webhooks, LLM bill abuse. Verified findings only, GO / NO-GO verdict.",
   "version": "0.1.0",
   "author": { "name": "KooEric", "url": "https://github.com/KooEric" },
-  "homepage": "https://github.com/KooEric/kneepads",
-  "repository": "https://github.com/KooEric/kneepads",
+  "homepage": "https://github.com/KooEric/guardmeerkat",
+  "repository": "https://github.com/KooEric/guardmeerkat",
   "license": "MIT",
   "keywords": ["security", "vibe-coding", "supabase", "firebase", "stripe", "audit"]
 }

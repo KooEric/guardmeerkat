@@ -171,6 +171,39 @@ shape and run over the same 400 repositories.
 **Limits.** Two leads is too few to state a precision, and the rule only sees Supabase service-role
 code that looks rows up by `id`. Ownership bugs in other shapes are still left to the manual review.
 
+## Run 5: beyond Supabase (version 0.4.0)
+
+200 public repositories created June to November 2026, 50 each for Django, Convex, Clerk and Expo,
+drawn at random (seed 20261212, six random days, repository search by keyword and language).
+
+| Stack | First pass | After fixes |
+|---|---|---|
+| Django | NO-GO 28, CHECK 5, GO 17 | NO-GO 7, CHECK 26, GO 17 |
+| Convex | CHECK 35, GO 15 (157 leads) | CHECK 13, GO 37 (18 leads in 11 repositories) |
+| Clerk | NO-GO 2, CHECK 13, GO 35 | NO-GO 1, CHECK 11, GO 38 |
+| Expo | NO-GO 1, CHECK 5, GO 44 | unchanged |
+
+What reading the hits showed, and what changed:
+
+- **Django.** 21 of the 28 NO-GO were the `django-insecure-` key that `startproject` writes. It is
+  a real hole only if that settings file is deployed, which the scanner cannot know, so it is now
+  "verify" instead of a certain finding; a key that the same file overrides from the environment is
+  skipped. `DEBUG = True` appeared 111 times in 29 repositories because course repositories hold a
+  settings file per chapter: the same finding in more than three files is now reported once.
+- **Convex.** The rule only knew six helper names. A sample of 14 leads showed most files did check
+  the caller through their own helper (`requireCurrentUser`, `verifyAuth`, `assertAdmin`, an access
+  code argument). The rule now recognises helper naming patterns and secret or session arguments,
+  reports an app with no sign-in anywhere once as a low note, and rates read-only files low. In a
+  second sample of 12, the leads that looked real were all mutations or actions: upload URLs and
+  inserts with no caller check, an action returning another organisation's stored secrets by id,
+  actions that spend LLM credits.
+- **Expo and Clerk.** Few leads; nothing changed.
+
+**Limits.** Samples of 12 to 14 leads, one reviewer, code reading only, and the remaining 18 Convex
+leads were not all re-read after the last change. Keyword search finds repositories that mention a
+stack, so some sampled repositories barely use it (41 of 50 "django" repositories were recognised
+as Django projects, 40 of 50 for Convex, 38 for Clerk, 33 for Expo).
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

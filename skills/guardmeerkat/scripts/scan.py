@@ -180,6 +180,11 @@ PRIVATE_BUCKET = re.compile(r"doc|receipt|invoice|private|kyc|passport|licen[cs]
                             r"statement|identity|id[-_]?card|signature|payslip|tax|bank|chat|message|record|evidence|proof|certificate", re.I)
 OWNER_CHECK = re.compile(r"user\??\.id|userId|user_id|owner|created_by|author_id|org(?:anization)?_?id|team_?id|tenant|workspace_?id|"
                          r"member|claims\??\.sub|\.sub\b|is_?admin|\brole\b|auth\.uid", re.I)
+# A Convex file checks its caller if it reads the identity, calls a helper named like one, or takes a secret/code/session argument.
+CONVEX_AUTH = re.compile(r"ctx\.auth|getUserIdentity|getAuthUserId|authComponent|"
+                         r"\b(?:require|assert|verify|check|ensure|with|get|current|optional|validate)_?[A-Za-z]*"
+                         r"(?:User|Auth|Admin|Role|Tenant|Session|Identity|Member|Owner|Access|Code|Viewer|Permission)[A-Za-z]*\s*\(|"
+                         r"\b(?:accessCode|secret|token|password|[A-Za-z]*[sS]essionId|apiKey)\s*:\s*v\.|\.\.\.\w*[sS]ecret\w*")
 EDGE_GUARD = re.compile(r"getUser\(|getClaims|verify|signature|x-[a-z-]*(?:secret|signature|token|key)|authorization|CRON_SECRET|"
                         r"timingSafeEqual|constructEvent|svix|hmac", re.I)
 PLACEHOLDER = re.compile(r"x{6,}|your[_\-]?|example|placeholder|dummy|changeme|<.*?>|\.\.\.", re.I)
@@ -430,10 +435,16 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         base = os.path.basename(low)
         if not ex and low.endswith(".py") and (base.startswith("settings") or "/settings/" in low):
             for m in re.finditer(r"^SECRET_KEY\s*=\s*[\"']([^\"']{12,})[\"']", t, re.M):
-                if PLACEHOLDER.search(m.group(1)):
+                if PLACEHOLDER.search(m.group(1)) or re.search(r"(?i)test|synthetic|not[-_ ]for|unsafe|fake", m.group(1)):
                     continue
-                add("PF016", "Django SECRET_KEY is hardcoded", "high", "confirmed", rel, line_of(t, m.start()),
-                    "Whoever reads the repo can forge session cookies and password-reset links.",
+                if re.search(r"^SECRET_KEY\s*=\s*(?:os\.|env|config|getenv|environ|get_random)", t, re.M):
+                    continue  # the literal is overridden from the environment further down
+                # `django-insecure-` is what `startproject` writes: a problem only once this settings file is deployed
+                starter = m.group(1).startswith("django-insecure-")
+                add("PF016", "Django SECRET_KEY is hardcoded" + (" (the `startproject` default)" if starter else ""),
+                    "high", "needs_validation" if starter else "confirmed", rel, line_of(t, m.start()),
+                    "Whoever reads the repo can forge session cookies and password-reset links."
+                    + (" Harmless on your laptop; a real hole if this settings file is the one you deploy." if starter else ""),
                     "`SECRET_KEY = os.environ['DJANGO_SECRET_KEY']`, then rotate the old value.")
             for m in re.finditer(r"^ALLOWED_HOSTS\s*=\s*\[\s*[\"']\*[\"']\s*\]", t, re.M):
                 add("PF016", "Django ALLOWED_HOSTS accepts any host", "medium", "needs_validation", rel, line_of(t, m.start()),
@@ -449,11 +460,11 @@ def scan(root: str) -> tuple[list[Finding], dict]:
 
         # PF018: Convex function callable by anyone
         if not ex and (low.startswith("convex/") or "/convex/" in low) and "_generated" not in low and low.endswith((".ts", ".js")):
-            if not re.search(r"getUserIdentity|getAuthUserId|ctx\.auth|requireUser|requireAuth|getCurrentUser|authComponent|assertAuth|withAuth", t):
+            if not CONVEX_AUTH.search(t):
                 m = re.search(r"export\s+const\s+\w+\s*=\s*(mutation|action)\s*\(", t) or re.search(r"export\s+const\s+\w+\s*=\s*(query)\s*\(", t)
                 if m:
                     write_fn = m.group(1) != "query"
-                    add("PF018", f"Convex {m.group(1)} with no auth check in this file", "high" if write_fn else "medium", "needs_validation",
+                    add("PF018", f"Convex {m.group(1)} with no auth check in this file", "high" if write_fn else "low", "needs_validation",  # read-only files are mostly public data
                         rel, line_of(t, m.start()),
                         "Every exported query/mutation/action is a public endpoint: anyone can call it with any arguments.",
                         "Start the handler with `const user = await ctx.auth.getUserIdentity(); if (!user) throw ...`, or make it `internalMutation`.")
@@ -757,6 +768,32 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                      if exposed else
                      "If this table is exposed to the Data API (older project, a GRANT run elsewhere, or the dashboard toggle), anyone holding the anon key can read and write it. Check the table's API access, or prove it with the live check."),
                     f"`alter table public.{tbl} enable row level security;` then add owner-scoped policies.")
+
+    # A Convex app with no sign-in anywhere (a game, a demo, a public board) is public on purpose: say so once.
+    pf18 = [f for f in findings if f.rule == "PF018"]
+    if pf18:
+        convex_files = [t for r, t in contents.items() if ("/convex/" in "/" + r.lower()) and "_generated" not in r]
+        has_auth = any(CONVEX_AUTH.search(t) for t in convex_files) or project.get("clerk") or project.get("authjs") \
+            or any("convex-dev/auth" in t or "better-auth" in t for r, t in contents.items() if r.endswith("package.json"))
+        if not has_auth:
+            first = pf18[0]
+            findings[:] = [f for f in findings if f.rule != "PF018"]
+            add("PF018", "This Convex app has no sign-in: every function is public", "low", "needs_validation", first.file, first.line,
+                "Fine for a public demo or a game. If anything here should belong to one user, add auth and check it in each function.",
+                "If it is meant to be public, nothing to do.", evidence=f"{len(pf18)} file(s) with public functions, no auth anywhere in convex/")
+
+    # The same finding in many files (a course repo with twenty settings.py) is one thing to fix, not twenty.
+    groups: dict = {}
+    for f in findings:
+        if f.rule in ("PF012", "PF016", "PF017", "PF018"):
+            groups.setdefault((f.rule, f.title, f.confidence), []).append(f)
+    for (rule, title, conf), fs in groups.items():
+        if len(fs) > 3:
+            fs.sort(key=lambda f: (f.file, f.line))
+            extra = {id(f) for f in fs[1:]}
+            findings[:] = [f for f in findings if id(f) not in extra]
+            fs[0].title = f"{title} (in {len(fs)} files)"
+            fs[0].fix += " Other files: " + ", ".join(f.file for f in fs[1:6]) + (f" and {len(fs) - 6} more" if len(fs) > 6 else "") + "."
 
     # de-duplicate by fingerprint
     seen, uniq = set(), []

@@ -238,7 +238,10 @@ class WiderStackTests(unittest.TestCase):
             root = os.path.join(d, "app")
             write(root, "package.json", json.dumps({"dependencies": {"expo": "53", "convex": "1", "@clerk/nextjs": "6", "@prisma/client": "6"}}))
             write(root, "manage.py", "import django\n")
-            write(root, "shop/settings.py", "SECRET_KEY = 'django-insecure-" + "k3" * 20 + "'\nALLOWED_HOSTS = ['*']\n")
+            write(root, "shop/settings.py", "SECRET_KEY = '" + "k3" * 20 + "'\nALLOWED_HOSTS = ['*']\n")
+            write(root, "shop/settings_starter.py", "SECRET_KEY = 'django-insecure-" + "k3" * 20 + "'\n")
+            write(root, "shop/settings_env.py", "SECRET_KEY = 'django-insecure-" + "k3" * 20 + "'\nSECRET_KEY = os.environ.get('SECRET_KEY', SECRET_KEY)\n")
+            write(root, "convex/helper.ts", "export const edit = mutation({ handler: async (ctx, a) => { const me = await requireCurrentUser(ctx); } })\n")
             write(root, "shop/settings_safe.py", "import os\nSECRET_KEY = os.environ['DJANGO_SECRET_KEY']\nALLOWED_HOSTS = ['shop.example.org']\n")
             write(root, "shop/views.py", "from django.views.decorators.csrf import csrf_exempt\n@csrf_exempt\ndef pay(request):\n    pass\n")
             write(root, "api/main.py", "app.add_middleware(CORSMiddleware, allow_origins=[\"*\"], allow_credentials=True)\n"
@@ -256,6 +259,7 @@ class WiderStackTests(unittest.TestCase):
                 ("PF011", "lib/db.ts", "needs_validation"),
                 ("PF016", "shop/settings.py", "confirmed"),
                 ("PF016", "shop/settings.py", "needs_validation"),
+                ("PF016", "shop/settings_starter.py", "needs_validation"),
                 ("PF017", "shop/views.py", "needs_validation"),
                 ("PF018", "convex/notes.ts", "needs_validation"),
                 ("PF019", "middleware.ts", "needs_validation"),

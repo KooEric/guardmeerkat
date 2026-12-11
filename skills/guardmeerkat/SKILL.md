@@ -190,5 +190,10 @@ Rules for you:
 - `needs_validation` tables (no sensitive-looking columns) need one question to the user:
   "Is `<table>` meant to be public?"
 - If a secret was served to browsers, it must be rotated even after the code is fixed.
+- Supabase no longer lists tables to the anon key, so the script tries the table names it finds
+  in the site's own scripts. When you also have the repository, pass every table from its
+  migrations with `--tables a,b,c` so tables the browser never names are covered too.
+- Report the script's `checked` and `not checked` lines as they are. A clean result covers only
+  what was checked: never turn "nothing exposed" into "the app is secure".
 - If the script cannot reach the site (network policy, proxy), say so and give the user the
   command to run themselves. Do not improvise another way.

@@ -93,6 +93,67 @@ flagged were read: this measures how often a NO-GO is right, not how many proble
 "Matches supabase, TypeScript, created in these six months" is a slice of AI-built apps, not all
 of them. Repositories are not named; their owners have not been contacted.
 
+## Run 3 (2026-12-12): what does it miss, and are the "verify" leads worth reading?
+
+Run 2 only measured how often a NO-GO is right. This pass used the same 400 repositories to look
+at the other two questions.
+
+**1. What the scanner missed.** Two independent nets were dragged over all 400 repos and
+everything they caught that the scanner had not reported was read:
+
+- A deliberately loose set of patterns for each existing rule (any `using (true)` write policy
+  in any `.sql` file, any `dangerouslyAllowBrowser`, any public-prefixed provider key, any Stripe
+  event handler without `constructEvent`, ...). 164 hits; the scanner already had or had correctly
+  dismissed all but one: an open policy in a hand-run migration kept under `docs/`. SQL under
+  `docs/` is now read, as a lead.
+- [gitleaks](https://github.com/gitleaks/gitleaks) 8.30 on the same 400 repos: 515 findings in
+  91 repos. Its provider-specific hits (Stripe, AWS, GitHub, Google) were all test fixtures, demo
+  keys or public-by-design Firebase keys, and 282 of its 384 generic hits sat in tests, docs and
+  examples. Two repos were real and the scanner had missed both: live-looking keys hardcoded as
+  the fallback of an environment variable (`Deno.env.get("X") || "<key>"`). That pattern is now
+  a rule, and it masks the value in its own output.
+
+So against these two nets: 3 real misses in 400 repos, all fixed. Anything neither net can see
+(logic bugs, IDOR) is still unmeasured.
+
+**2. Problem classes that had no rule at all.** The same sweep counted Supabase patterns the
+scanner did not know about. Three were common enough and bad enough to add, as leads to verify:
+
+| New rule | What it is | Repos (of 400) |
+|---|---|---|
+| PF023 | A view without `security_invoker`: it runs as its owner and returns rows RLS would hide | 16 |
+| PF022 | A storage bucket created `public` whose name says it holds documents, attachments, chats | 6 |
+| PF024 | An edge function with `verify_jwt = false` and no check of its own: anyone can run it | 3 |
+
+One candidate was rejected: `SECURITY DEFINER` functions without an auth check matched 589 times
+in 55 repos, far too many to be useful without a better signal.
+
+**3. Are the "verify" leads worth a reader's time?** A sample of each rule's leads was read.
+
+| Rule (verify level) | Before | What reading a sample showed | After |
+|---|---|---|---|
+| PF009 service role "in client code" | 80 leads, 39 repos | 0 of 14 real: all were the correct server-only admin client, comments or docs | Fires only in a `"use client"` file: 0 leads |
+| PF005 read/insert `using (true)` | 587 leads, 128 repos | about 4 of 24 worth attention; the rest were public content and contact forms | Judged by the table's columns: 82 leads at medium or above in 50 repos, the other 505 are low-severity notes |
+| PF011 SQL interpolation | 36 leads, 11 repos | about 2 of 11 plausible; the rest were scripts, generated bundles, identifiers, placeholder lists | 14 leads, 4 repos |
+| PF013 AI endpoint without auth | 20 leads, 16 repos | about half had auth through an imported guard or their own header check | 8 leads, 7 repos |
+
+A low-severity note no longer turns a GO into a CHECK. Across the sample, CHECK verdicts went
+from 166 to 82, and a CHECK repo has a median of 1.5 leads to verify.
+
+**4. The live check against a real database.** `liveprobe` had only ever met a fake server. It
+was run against a real PostgreSQL 16 behind a real PostgREST 13 (the server Supabase's Data API
+is built on) with five tables in five states: no RLS, RLS with no policy, RLS with a public-read
+policy, RLS with an open `for all` policy, and no RLS but not granted. It classified all five
+correctly and changed no rows. It also exposed a real defect: since April 2026 Supabase refuses to
+list tables to the anon key, which is how the probe found its targets, so on a current project it
+would have checked nothing. It now takes table names from the site's own scripts and `--tables`.
+
+**Final state on the 400:** GO 283, CHECK 82, NO-GO 35 (the 32 of run 2, plus the two hardcoded-key
+repos and one more fallback secret).
+
+**Limits.** Same single reviewer. The "verify" samples are small (11 to 24 leads per rule). The
+new rules PF022 to PF024 were spot-checked, not fully reviewed.
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

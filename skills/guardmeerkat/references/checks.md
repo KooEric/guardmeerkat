@@ -2,7 +2,7 @@
 
 | Rule | Problem | Confirm when | Reject when |
 |---|---|---|---|
-| PF001 | Hardcoded secret | The value looks real and the file is tracked or shipped | Placeholder, test fixture, the local Supabase demo key, a revoked key documented as such |
+| PF001 | Hardcoded secret (also as the `\|\|` fallback of an env variable) | The value looks real and the file is tracked or shipped | Placeholder, test fixture, the local Supabase demo key, a revoked key documented as such |
 | PF002 | Secret behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` etc. | The variable holds a secret key (LLM, Stripe secret, service role, DB URL) | The value is public by design (publishable key, anon key, site key, IDs) |
 | PF003 | `.env` committed | `git ls-files` lists it and it has real values | Only example values |
 | PF004 | Supabase table without RLS | Table is in `public`, no `enable row level security` in any migration, and the table is granted to `anon`/`authenticated` (in SQL, by an older project's defaults, or the dashboard's API toggle) | The table is only reached through a server with the service role and the Data API is off, or RLS is enabled in a later migration or dashboard dump |
@@ -23,6 +23,9 @@
 | PF019 | Clerk middleware protects nothing | Private pages or API routes exist and none of them calls `auth()` themselves | Every private route checks `auth()` or `currentUser()` itself |
 | PF020 | Secret in a mobile app config | The value is a real server-side secret | It is a public identifier (project ID, publishable key) with a misleading name |
 | PF021 | Token accepted without signature check | The decoded claims decide identity or permissions | The token was already verified upstream and is only decoded for display |
+| PF022 | Public storage bucket with a private-sounding name | Users upload personal files there and the app serves them by plain public URL | The files are meant for everyone (marketing media, published attachments) |
+| PF023 | View without `security_invoker` | The view exposes columns or rows that the base tables' policies hide, and `anon`/`authenticated` can select from it | The view is the intended public projection (e.g. names without emails), or only the server reads it |
+| PF024 | Edge function with `verify_jwt = false` and no check | The function does anything costly or privileged (service role, LLM, email, payments) | A check exists in a shared module the function calls (cite it) |
 
 ## Manual checks
 

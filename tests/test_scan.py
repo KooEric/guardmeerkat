@@ -325,6 +325,61 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(go().returncode, 1)  # the next real run finds it
 
 
+class DeepAnalysisTests(unittest.TestCase):
+    """Rules and tunings that came out of the recall and per-rule precision review (benchmark/NOTES.md, run 3)."""
+
+    def test_supabase_storage_views_edge_functions_and_fallback_secrets(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            key = "tm_" + "live_" + "Zq8" + "Lw2Xc9Vb4Nn7Mm1Kk5Jj3Hh6Gg0Ff"
+            write(root, "package.json", json.dumps({"dependencies": {"@supabase/supabase-js": "2"}}))
+            write(root, "supabase/migrations/1.sql",
+                  "create table public.profiles (id uuid primary key, email text, user_id uuid);\n"
+                  "alter table public.profiles enable row level security;\n"
+                  "create policy \"profiles are public\" on public.profiles for select using (true);\n"
+                  "create table public.faq (id int primary key, question text);\n"
+                  "alter table public.faq enable row level security;\n"
+                  "create policy \"faq is public\" on public.faq for select using (true);\n"
+                  "insert into storage.buckets (id, name, public) values ('client-documents', 'client-documents', true);\n"
+                  "insert into storage.buckets (id, name, public) values ('avatars', 'avatars', true);\n"
+                  "create view public.member_emails as select id, email from public.profiles;\n"
+                  "create view public.safe_view with (security_invoker = true) as select id from public.profiles;\n")
+            write(root, "supabase/config.toml", "[functions.nightly]\nverify_jwt = false\n\n[functions.hook]\nverify_jwt = false\n")
+            write(root, "supabase/functions/nightly/index.ts", "Deno.serve(async (req) => { await runEverything(); return new Response('ok') })\n")
+            write(root, "supabase/functions/hook/index.ts", "Deno.serve(async (req) => { if (req.headers.get('x-webhook-secret') !== S) return new Response('no', {status: 401}) })\n")
+            write(root, "supabase/functions/nightly/keys.ts", f"export const k = Deno.env.get('TOKENME_API_KEY') || '{key}'\n"
+                  "export const cacheKey = stored || 'app.cache.v2.settings.main'\n")
+            # the correct server-only admin client must stay quiet
+            write(root, "src/lib/supabase/admin.ts", "export const admin = () => createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!)\n")
+            code, rep = run(root)
+            got = sorted((f["rule"], f["severity"], f["confidence"], f["title"]) for f in rep["findings"])
+            titles = " | ".join(t for _, _, _, t in got)
+            self.assertIn("Secret hardcoded as a fallback value", titles)
+            self.assertIn("Storage bucket `client-documents` is public", titles)
+            self.assertNotIn("avatars", titles)
+            self.assertIn("View skips Row Level Security", titles)
+            self.assertIn("Edge function `nightly` can be called by anyone", titles)
+            self.assertNotIn("`hook`", titles)
+            self.assertNotIn("PF009", [g[0] for g in got])
+            sel = {t: sev for r, sev, c, t in got if r == "PF005"}
+            self.assertEqual(sel, {"RLS policy lets anyone read every row of `profiles`, including email": "medium",
+                                   "RLS policy makes `faq` readable by anyone": "low"}, sel)
+            blob = json.dumps(rep)
+            self.assertNotIn(key, blob)  # the secret itself is never printed
+            self.assertNotIn("safe_view", blob)
+            self.assertEqual(code, 1)
+
+    def test_low_severity_notes_alone_are_a_go(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "package.json", json.dumps({"dependencies": {"@supabase/supabase-js": "2"}}))
+            write(root, "supabase/migrations/1.sql", "create table public.posts (id int primary key, title text);\n"
+                  "alter table public.posts enable row level security;\n"
+                  "create policy \"posts are public\" on public.posts for select using (true);\n")
+            code, rep = run(root)
+            self.assertEqual((code, rep["verdict"], [f["severity"] for f in rep["findings"]]), (0, "GO", ["low"]))
+
+
 class HistoryAndSarifTests(unittest.TestCase):
     def test_deleted_secret_is_found_in_history_and_sarif_is_valid(self):
         with tempfile.TemporaryDirectory() as d:

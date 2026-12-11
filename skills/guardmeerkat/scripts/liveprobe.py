@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, asdict
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 UA = "guardmeerkat-liveprobe/" + VERSION
 TIMEOUT = 15
 MAX_JS = 25
@@ -58,6 +58,7 @@ SECRET_RES = [(n, re.compile(p)) for n, p in SECRET_PATTERNS]
 JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.([A-Za-z0-9_\-]{20,})\.[A-Za-z0-9_\-]{10,}")
 SB_KEY_RE = re.compile(r"\bsb_publishable_[A-Za-z0-9_\-]{20,}")
 SB_SECRET_RE = re.compile(r"\bsb_secret_[A-Za-z0-9_\-]{20,}")
+FROM_RE = re.compile(r"\.from\(\s*[\"'`]([A-Za-z_][A-Za-z0-9_]{1,62})[\"'`]\s*\)")
 SB_URL_RE = re.compile(r"https://[a-z0-9]{16,24}\.supabase\.co")
 FB_DB_RE = re.compile(r"https://[a-z0-9\-]+(?:-default-rtdb)?(?:\.[a-z0-9\-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)")
 FB_BUCKET_RE = re.compile(r"[\"']([a-z0-9\-]+\.(?:appspot\.com|firebasestorage\.app))[\"']")
@@ -81,7 +82,8 @@ class Finding:
 
 
 class Probe:
-    def __init__(self, base: str, extra_supabase: str | None = None):
+    def __init__(self, base: str, extra_supabase: str | None = None, extra_tables: list[str] | None = None):
+        self.extra_tables = [t for t in (extra_tables or []) if re.fullmatch(r"[A-Za-z0-9_]+", t)]
         self.base = base.rstrip("/")
         self.findings: list[Finding] = []
         self.requests = 0
@@ -186,10 +188,20 @@ class Probe:
                     sorted(p.strip("/") for p in (spec.get("paths") or {}) if p.strip("/") and not p.startswith("/rpc/"))
             except ValueError:
                 pass
+        source = "the project's table list"
         if not tables:
-            self.notes.append("Supabase project found, but the table list is not exposed to the anon key; tables were not enumerated")
-            self.not_checked.append("Supabase tables: the project does not list its tables to the anon key, so none could be tried")
+            # Since April 2026 Supabase no longer lists tables to the anon key. The names the app
+            # itself queries are still in its own scripts (`.from("profiles")`), so try those.
+            tables = sorted(set(FROM_RE.findall(blob)) | set(self.extra_tables))
+            source = "table names found in the site's own scripts" + (" and --tables" if self.extra_tables else "")
+        else:
+            tables = sorted(set(tables) | set(self.extra_tables))
+        if not tables:
+            self.notes.append("Supabase project found, but it does not list its tables to the anon key and no table names were found in the site's scripts")
+            self.not_checked.append("Supabase tables: no table names to try (pass them with --tables a,b,c)")
             return
+        if source != "the project's table list":
+            self.notes.append(f"Supabase tables tried came from {source}; a table the site never queries from the browser is not covered")
         if len(tables) > MAX_TABLES:
             self.notes.append(f"only the first {MAX_TABLES} of {len(tables)} tables were checked")
         host = urllib.parse.urlsplit(url).netloc
@@ -213,7 +225,7 @@ class Probe:
                 self.add("LP002", f"Anyone can read table `{tbl}` ({total} rows), including {', '.join(sens[:5])}", "critical",
                          "confirmed", f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
                          "An anonymous visitor with the key from your page source can download these rows right now.",
-                         f"alter table public.{tbl} enable row level security;  then add owner-scoped policies.")
+                         f"If RLS is off: `alter table public.{tbl} enable row level security;` and add owner-scoped policies. If it is on, a policy with `using (true)` is letting everyone in: replace it.")
             else:
                 self.add("LP002", f"Anyone can read table `{tbl}` ({total} rows)", "medium", "needs_validation",
                          f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
@@ -285,6 +297,7 @@ def main(argv=None) -> int:
     ap.add_argument("url")
     ap.add_argument("--i-own-this", action="store_true", help="confirm you own this app or have written permission to test it")
     ap.add_argument("--supabase-url", help="your Supabase project URL, if it is not found in the page")
+    ap.add_argument("--tables", help="comma-separated table names to try as well (e.g. from your migrations)")
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -297,7 +310,8 @@ def main(argv=None) -> int:
         print("Refusing to run: liveprobe sends requests to a live site.\n"
               "Only use it on an app you own or have written permission to test, then add --i-own-this.", file=sys.stderr)
         return 2
-    p = Probe(f"{pu.scheme}://{pu.netloc}{pu.path}", extra_supabase=a.supabase_url)
+    p = Probe(f"{pu.scheme}://{pu.netloc}{pu.path}", extra_supabase=a.supabase_url,
+              extra_tables=[t.strip() for t in (a.tables or "").split(",") if t.strip()])
     ok = p.run()
     if not ok:
         print("could not reach " + a.url, file=sys.stderr)

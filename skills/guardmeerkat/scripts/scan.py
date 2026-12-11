@@ -16,6 +16,7 @@ Exit codes: 0 = GO, 1 = NO-GO (a confirmed high/critical finding), 2 = usage err
 from __future__ import annotations
 
 import argparse
+import math
 import fnmatch
 import hashlib
 import json
@@ -25,7 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, asdict, field
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 SKIP_DIRS = {
     ".git", "node_modules", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".output",
@@ -117,6 +118,12 @@ def line_text(text: str, ln: int) -> str:
     return lines[ln - 1].strip()[:200] if 0 < ln <= len(lines) else ""
 
 
+def _entropy(v: str) -> float:
+    """Shannon entropy in bits per character: random keys score high, words and slugs score low."""
+    counts = {c: v.count(c) for c in set(v)}
+    return -sum(n / len(v) * math.log2(n / len(v)) for n in counts.values())
+
+
 def is_example_file(rel: str) -> bool:
     b = os.path.basename(rel).lower()
     return any(t in b for t in (".example", ".sample", ".template", ".dist", "example.", "sample.", ".test.", ".spec.", "_test.", "test_")) or \
@@ -158,6 +165,21 @@ SECRET_PATTERNS = [
 SECRET_RES = [(n, re.compile(p)) for n, p in SECRET_PATTERNS]
 SECRET_ANY = re.compile("|".join(p for _, p in SECRET_PATTERNS) + r"|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}")
 JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.([A-Za-z0-9_\-]{20,})\.[A-Za-z0-9_\-]{10,}")
+# Table names that usually hold per-person or business data, and names that are usually public forms.
+SENSITIVE_TABLE = re.compile(r"user|profile|customer|client|patient|member|employee|staff|account|order|payment|invoice|billing|subscription|"
+                             r"message|chat|conversation|email|phone|contact|lead|submission|application|booking|reservation|appointment|"
+                             r"claim|health|medical|salary|payroll|credential|token|secret|key|session|audit|log|document|file|note|"
+                             r"address|wallet|transaction|ticket|report", re.I)
+SENSITIVE_COL = re.compile(r"e?mail|phone|mobile|address|passw|token|secret|api_?key|ssn|birth|dob|salary|iban|card|"
+                           r"^ip$|ip_address|national_id|passport|license|lat(itude)?$|lng$|longitude|amount|price_paid|balance|stripe_|customer_id", re.I)
+PERSON_TABLE = re.compile(r"user|profile|customer|client|member|patient|employee|staff|lead|contact|order|booking|reservation|payment|"
+                          r"invoice|message|chat|feedback|submission|application|subscriber|account|session|ticket", re.I)
+PERSON_COL = re.compile(r"(user|owner|customer|client|profile|member|author|patient|employee|created_by|sender|recipient)(_id)?", re.I)
+PUBLIC_FORM = re.compile(r"waitlist|inquir|enquir|contact|feedback|submission|lead|reservation|newsletter|subscriber|comment|review|rsvp|survey|vote|analytics|event|page_?view|visit", re.I)
+PRIVATE_BUCKET = re.compile(r"doc|receipt|invoice|private|kyc|passport|licen[cs]e|resume|contract|medical|health|attach|upload|report|"
+                            r"statement|identity|id[-_]?card|signature|payslip|tax|bank|chat|message|record|evidence|proof|certificate", re.I)
+EDGE_GUARD = re.compile(r"getUser\(|getClaims|verify|signature|x-[a-z-]*(?:secret|signature|token|key)|authorization|CRON_SECRET|"
+                        r"timingSafeEqual|constructEvent|svix|hmac", re.I)
 PLACEHOLDER = re.compile(r"x{6,}|your[_\-]?|example|placeholder|dummy|changeme|<.*?>|\.\.\.", re.I)
 
 PUBLIC_PREFIX = r"(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_|NUXT_PUBLIC_|GATSBY_)"
@@ -293,8 +315,12 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 "Proxy the call through a server route that checks the user's session and rate-limits.")
 
         # PF009: service role referenced from client code
-        if client and not ex:
-            for m in re.finditer(r"SUPABASE_SERVICE_ROLE[A-Z_]*|service_role", t):
+        # Only a file that is certainly browser code counts. A server-only `lib/supabase/admin.ts`
+        # that reads a non-public variable is the correct pattern, and was 14 of 14 false alarms.
+        if client and not ex and re.search(r"^\s*[\"']use client[\"']", t, re.M):
+            code_only = re.sub(r"//[^\n]*|/\*.*?\*/|[\"'`][^\"'`\n]{40,}[\"'`]", "", t, flags=re.S)
+            for m in re.finditer(r"SUPABASE_SERVICE_ROLE[A-Z_]*|service_role", code_only):
+                m = re.search(re.escape(m.group(0)), t)
                 add("PF009", "Supabase service_role referenced from client code", "critical", "needs_validation", rel,
                     line_of(t, m.start()),
                     "If this value reaches the browser it bypasses all RLS.",
@@ -352,6 +378,13 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                                  r"\.(?:execute)\s*\(\s*[\"'][^\"']*[\"']\s*(?:%|\+)\s*\w|"
                                  r"\$(?:queryRawUnsafe|executeRawUnsafe)\s*\(\s*(?:[\"'][^\"']*[\"']\s*\+|[A-Za-z_]\w*\s*[,)])", t):
                 stmt = line_text(t, line_of(t, m.start()))
+                if m.group(0).lstrip().startswith(".raw") and not re.search(r"\b(?:sql|knex|db|prisma|trx|tx|sequelize|database)\.raw\s*\($", t[max(0, m.start() - 12):m.start()] + m.group(0).split("(")[0] + "("):
+                    continue  # `.raw(` on something that is not a database handle (i18n, markdown, ...)
+                if len(stmt) > 600 or re.search(r"(^|/)(generated|scripts?|tools?|migrations?|seeds?|runtime)/|migrat|seed", low):
+                    continue  # generated bundles and one-off maintenance scripts are not request handlers
+                if re.fullmatch(r"(?:safe_?ident\([^)]*\)|[A-Z][A-Z0-9_]*|placeholders?|columns?|cols|fields?|where(?:Clause)?(?:\.join\([^)]*\))?|conditions?(?:\.join\([^)]*\))?|set(?:Clause|s)?|values?Sql)",
+                                " ".join(re.findall(r"\$?\{([^}]*)\}", stmt)).strip() or "x"):
+                    continue  # a constant, a quoted identifier or a parameter-placeholder list
                 interp = re.findall(r"(\w+)\s+\$?\{[^}]*\}", stmt)
                 if interp and all(w.lower() in ("from", "into", "table", "join", "update", "exists", "view", "index") for w in interp):
                     continue  # only table/identifier names are interpolated; verify by hand if they come from users
@@ -365,6 +398,24 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 add("PF012", "Debug mode enabled", "medium", "needs_validation", rel, line_of(t, m.start()),
                     "Debug pages leak source, settings and sometimes give a remote shell (Werkzeug console).",
                     "Read DEBUG from env and default it to False.")
+
+        # PF001: a real-looking secret hardcoded as the fallback for a missing variable
+        if not ex and not low.endswith((".md", ".json", ".yml", ".yaml", ".lock")):
+            for m in re.finditer(r"([A-Za-z_][A-Za-z0-9_.]*(?:key|secret|token|password|passwd|credential)[A-Za-z0-9_]*(?:[\"'`]?\s*\))?)\s*(?:\|\||\?\?)\s*[\"'`]([A-Za-z0-9_\-+/=.]{16,200})[\"'`]", t, re.I):
+                name, val = m.group(1), m.group(2)
+                if PLACEHOLDER.search(val) or re.search(r"(?i)secret|default|change|local|test|demo|sample|dev|key$|^[a-z\-_.]+$|^sb_publishable_|^pk_(live|test)_|^https?:", val):
+                    continue
+                if PUBLIC_OK.search(name) or re.search(r"(?i)storage_?key|cache_?key|public|publishable|anon", name):
+                    continue
+                if _entropy(val) < 3.5:
+                    continue
+                jm = JWT_RE.search(val)
+                if jm and (b64json(jm.group(1)).get("iss") == "supabase-demo" or b64json(jm.group(1)).get("role") == "anon"):
+                    continue  # the local-development demo key, or a public anon key
+                add("PF001", "Secret hardcoded as a fallback value", "high", "confirmed", rel, line_of(t, m.start()),
+                    "When the variable is unset this literal is used, and it sits in the repository for anyone to read either way.",
+                    "Delete the literal, fail when the variable is missing, and rotate the key.",
+                    evidence=line_text(t, line_of(t, m.start())).replace(val, val[:4] + "…******"))
 
         # PF014: weak JWT secret fallback
         if not ex:
@@ -449,7 +500,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                                     r"\b(?:app|router|server)\.(?:post|get|all|put)\s*\(|Deno\.serve|serve\s*\(|@(?:app|router)\.(?:post|get)|defineEventHandler|"
                                     r"NextApiRequest|RequestHandler|onRequest(?:Post|Get)?\b", t)
         global_guard = re.search(r"\.use\s*\(\s*[\"'`][^\"'`]*[\"'`]\s*,\s*\w*(?:auth|access|guard|jwt|admin|session)\w*", t, re.I)
-        if is_route and defines_handler and not global_guard and not ex and re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I):
+        guard_import = re.search(r"from\s+[\"'][^\"']*(?:auth|guard|session|limit|protect)[^\"']*[\"']|require\([\"'][^\"']*(?:auth|guard|session|limit)[^\"']*[\"']\)", t, re.I)
+        own_check = re.search(r"\bsession\b|authorization|x-api-key|CRON_SECRET|api[_-]?key\s*[!=]==?|bearer", t, re.I)
+        if is_route and defines_handler and not global_guard and not guard_import and not own_check and not ex and "/_lib/" not in low \
+                and re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I):
             if not re.search(r"getUser|getSession|auth\(\)|currentUser|getServerSession|verifyIdToken|requireAuth|isAuthenticated|"
                              r"clerk|jwt\.verify|jwtVerify|Authorization|withAuth|session\.user|auth\.uid|@login_required|Depends\(|"
                              r"\b(?:get|require|check|verify|validate|ensure)\w*(?:User|Profile|Session|Auth|Token|ApiKey)\w*\(", t) \
@@ -461,7 +515,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
 
     # PF004/PF005 across all SQL
     other_db = re.compile(r"(^|/)(neon|planetscale|turso|d1|prisma|drizzle|sqlite|mysql|flyway|liquibase|alembic)(/|[-_.])", re.I)
-    sql = {r: t for r, t in contents.items() if r.lower().endswith(".sql") and not is_example_file(r) and not other_db.search(r)}
+    def _docs_sql(r: str) -> bool:  # hand-run migrations often live under docs/: keep them, as leads
+        return "docs" in r.lower().split("/")[:-1] and not is_example_file(r.lower().replace("docs/", "", 1))
+    sql = {r: t for r, t in contents.items() if r.lower().endswith(".sql") and not other_db.search(r)
+           and (not is_example_file(r) or _docs_sql(r))}
     has_supabase_dir = any(r.startswith("supabase/") or "/supabase/" in r for r in sql)
     created: dict[str, tuple[str, int]] = {}
     rls_on: set[str] = set()
@@ -481,6 +538,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     granted: set[str] = set()
     revoked: set[str] = set()
     dropped_tables: list[tuple[str, str, int]] = []
+    table_cols: dict[str, set[str]] = {}
     dropped: list[tuple[str, str, str, int]] = []
     policy_leads: list = []
     for rel, raw in sorted(sql.items()):
@@ -493,7 +551,12 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         for m in re.finditer(r"create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:\"?([A-Za-z0-9_]+)\"?\.)?\"?([A-Za-z0-9_]+)\"?\s*\(", t, re.I):
             if m.group(1) and m.group(1).lower() != "public":
                 continue  # other schemas are not exposed through the Data API by default
-            created.setdefault(m.group(2).lower(), (rel, line_of(t, m.start())))
+            body = re.match(r"(.*?)\)\s*(?:;|with\b|partition\b|tablespace\b|inherits\b)", t[m.end():], re.S | re.I)
+            if body:
+                cols = {c.lower() for c in re.findall(r"(?:^|,)\s*\"?([A-Za-z_][A-Za-z0-9_]*)\"?\s+[A-Za-z]", body.group(1), re.M)}
+                table_cols.setdefault(m.group(2).lower(), set()).update(cols - {"constraint", "primary", "foreign", "unique", "check", "exclude"})
+            if not _docs_sql(rel):
+                created.setdefault(m.group(2).lower(), (rel, line_of(t, m.start())))
         for m in re.finditer(r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s+enable\s+row\s+level\s+security", t, re.I):
             rls_on.add(m.group(1).lower())
         for m in re.finditer(r"grant\s+([^;]{1,200}?)\s+on\s+([^;]{1,400}?)\s+to\s+([^;]{1,200}?);", t, re.I | re.S):
@@ -532,13 +595,17 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 if roles and not any(x in ("anon", "public", "authenticated") for x in roles):
                     continue  # service_role or a custom database role: not reachable with the browser keys
                 to_anon = not roles or any(x in ("anon", "public") for x in roles)
+                form_like = bool(PUBLIC_FORM.search(ptable))
+                sensitive = bool(SENSITIVE_TABLE.search(ptable)) and not form_like
                 if cmd == "insert":
-                    lead("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} insert rows", "medium", "needs_validation",
+                    lead("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} insert rows",
+                         "low" if form_like or not to_anon else "medium", "needs_validation",
                         rel, line_of(t, m.start()),
                         "Normal for public forms (contact, orders, waitlist). A problem if inserted rows can spoof another user or flood the table.",
                         "Add a check where it matters, e.g. `with check (auth.uid() = user_id)`, plus rate limiting or a captcha for public forms.")
                 elif cmd == "select":
-                    lead("PF005", "RLS policy lets anyone read every row", "medium", "needs_validation", rel, line_of(t, m.start()),
+                    lead("PF005", "@select:" + ("anyone" if to_anon else "any signed-in user"),
+                         "medium" if sensitive else "low", "needs_validation", rel, line_of(t, m.start()),
                         "Fine for truly public data (e.g. blog posts); a leak for anything per-user.",
                         "Scope it: `using (auth.uid() = user_id)`.")
                 else:
@@ -551,7 +618,81 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         # a later migration (or a later line of the same file) that drops the policy wins
         if pname and any(d[0] == pname and d[1] == ptable and (d[2] > rel or (d[2] == rel and d[3] > pos)) for d in dropped):
             continue
+        if a[1].startswith("@select:"):
+            # Judge a read-everything policy by the columns it exposes when we saw the table being
+            # created, and by the table's name only when we did not.
+            who = a[1].split(":", 1)[1]
+            cols = table_cols.get(ptable)
+            if cols is not None:
+                hot = sorted(c for c in cols if SENSITIVE_COL.search(c))
+                title = (f"RLS policy lets {who} read every row of `{ptable}`, including {', '.join(hot[:4])}" if hot
+                         else f"RLS policy makes `{ptable}` readable by {who}")
+                # contact details on a shop or a venue are public; on a person they are not
+                personal = bool(PERSON_TABLE.search(ptable)) or any(PERSON_COL.fullmatch(c) for c in cols)
+                a = (a[0], title, "medium" if hot and personal else "low") + a[3:]
+            else:
+                a = (a[0], f"RLS policy lets {who} read every row of `{ptable}`" if a[2] == "medium"
+                     else f"RLS policy makes `{ptable}` readable by {who}") + a[2:]
+        if _docs_sql(rel):
+            a = a[:3] + ("needs_validation",) + a[4:]  # we cannot tell whether a script under docs/ was ever run
         add(*a)
+
+    # PF022 / PF023: Supabase storage buckets and views
+    all_sql = "\n".join(sql.values())
+    for rel, raw in sorted(sql.items()):
+        t = re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), raw)
+        for m in re.finditer(r"insert\s+into\s+storage\.buckets\s*\(([^)]*)\)\s*values\s*(.*?);", t, re.I | re.S):
+            cols = [c.strip().strip('"').lower() for c in m.group(1).split(",")]
+            if "public" not in cols:
+                continue
+            for row in re.findall(r"\(([^()]*(?:\([^()]*\)[^()]*)*)\)", m.group(2)):
+                vals = [v.strip() for v in re.split(r",(?![^\[]*\])", row)]
+                if len(vals) < len(cols):
+                    continue
+                d = dict(zip(cols, vals))
+                name = d.get("id", d.get("name", "")).strip("'")
+                if d.get("public", "").lower() == "true" and PRIVATE_BUCKET.search(name):
+                    add("PF022", f"Storage bucket `{name}` is public", "high", "needs_validation", rel, line_of(t, m.start()),
+                        "Every file in a public bucket can be downloaded by anyone who has or guesses its URL, with no sign-in and no policy check.",
+                        "Make the bucket private (`public = false`) and hand out signed URLs, unless these files are meant for everyone.",
+                        evidence=f"storage bucket '{name}' created with public = true")
+        views = []
+        for m in re.finditer(r"create\s+(?:or\s+replace\s+)?view\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s*(with\s*\([^)]*\))?\s*as\b", t, re.I):
+            v = m.group(1)
+            if m.group(2) and re.search(r"security_invoker\s*=\s*(true|on|1)", m.group(2), re.I):
+                continue
+            if re.search(r"alter\s+view\s+(?:\"?public\"?\.)?\"?" + re.escape(v) + r"\"?\s+set\s*\(\s*security_invoker\s*=\s*(true|on|1)", all_sql, re.I):
+                continue
+            if re.search(r"revoke\s+[^;]*\bon\s+(?:table\s+)?(?:\"?public\"?\.)?\"?" + re.escape(v) + r"\"?\s+from[^;]*\banon\b", all_sql, re.I):
+                continue
+            views.append((v, line_of(t, m.start())))
+        if views and project["supabase"] and not _docs_sql(rel):
+            names = ", ".join(v for v, _ in views[:6]) + (f" and {len(views) - 6} more" if len(views) > 6 else "")
+            add("PF023", "View skips Row Level Security", "high", "needs_validation", rel, views[0][1],
+                "A Postgres view runs with its owner's rights unless it is created `with (security_invoker = true)`, so it returns rows that the tables' RLS policies would hide.",
+                "`create view ... with (security_invoker = true) as ...`, or revoke the view from `anon`/`authenticated` if only the server reads it.",
+                evidence=f"views without security_invoker: {names}")
+
+    # PF024: Supabase edge function that anyone can call
+    for cfg in [r for r in contents if r.endswith("supabase/config.toml")]:
+        section = ""
+        for i, line in enumerate(contents[cfg].splitlines(), 1):
+            sm = re.match(r"\s*\[([A-Za-z0-9_.\-]+)\]\s*$", line)
+            if sm:
+                section = sm.group(1)
+                continue
+            if not (section.startswith("functions.") and re.match(r"\s*verify_jwt\s*=\s*false", line)):
+                continue
+            fn = section.split(".", 1)[1]
+            base_dir = cfg[: -len("config.toml")] + f"functions/{fn}/"
+            src = "\n".join(t for r, t in contents.items() if r.startswith(base_dir + "index."))
+            src = re.sub(r"[^\n]*Access-Control-Allow-Headers[^\n]*", "", src)  # a CORS header list is not a check
+            if not src or EDGE_GUARD.search(src):
+                continue
+            add("PF024", f"Edge function `{fn}` can be called by anyone", "high", "needs_validation", cfg, i,
+                "`verify_jwt = false` removes Supabase's sign-in check, and nothing in the function checks a user, a signature or a shared secret. Anyone who knows the URL can run it.",
+                "Check the caller inside the function (`supabase.auth.getUser`, a webhook signature, or a secret header for cron jobs), or turn `verify_jwt` back on.",
+                evidence=f"[functions.{fn}] verify_jwt = false")
     if project["supabase"]:
         for tbl, (rel, ln) in created.items():
             if any(d[0] == tbl and (d[1] > rel or (d[1] == rel and d[2] > ln)) for d in dropped_tables):
@@ -688,7 +829,8 @@ def main(argv=None) -> int:
     ignored = load_ignore(root)
     findings = [f for f in findings if f.fingerprint not in ignored and SEV_ORDER[f.severity] >= SEV_ORDER[a.min_severity]]
     nogo = any(f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2 for f in findings)
-    verdict = "NO-GO" if nogo else ("CHECK" if findings else "GO")
+    # low-severity notes alone do not hold up a launch; they are still listed
+    verdict = "NO-GO" if nogo else ("CHECK" if any(SEV_ORDER[f.severity] >= 1 for f in findings) else "GO")
     report = {"tool": "guardmeerkat", "version": VERSION, "verdict": verdict, "stack": {k: v for k, v in project.items() if v},
               "counts": {s: sum(1 for f in findings if f.severity == s) for s in SEV_ORDER},
               "findings": [asdict(f) for f in findings]}

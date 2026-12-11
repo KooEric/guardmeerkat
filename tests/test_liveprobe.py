@@ -24,6 +24,7 @@ STRIPE = "sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7dc" + "Xq1"
 
 class Handler(http.server.BaseHTTPRequestHandler):
     vulnerable = True
+    list_tables = True   # False = Supabase since April 2026: the anon key cannot list tables
     methods_seen = []
 
     def log_message(self, *a):
@@ -46,14 +47,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/":
             return self._send(200, '<html><script src="/assets/app.js"></script><script src="https://cdn.example.com/x.js"></script></html>')
         if path == "/assets/app.js":
-            js = f'const k="{ANON}";' + (f'const s="{STRIPE}";' if v else "")
+            js = f'const k="{ANON}";' + (f'const s="{STRIPE}";' if v else "") + 'sb.from("profiles").select();sb.from("gone").select()'
             return self._send(200, js, "application/javascript")
         if path == "/.env":
             return self._send(200, "DATABASE_URL=postgres://u:p@h/db\nSECRET_KEY=abc123456\n", "text/plain") if v \
                 else self._send(200, "<html>app shell</html>")  # SPA fallback must not count
         if path == "/rest/v1/":
-            if self.headers.get("apikey") != ANON:
-                return self._send(401, "{}", "application/json")
+            if self.headers.get("apikey") != ANON or not Handler.list_tables:
+                return self._send(401, json.dumps({"message": "Access to schema is forbidden"}), "application/json")
             return self._send(200, json.dumps({"definitions": {"profiles": {}, "posts": {}, "orders": {}}}), "application/json")
         if path == "/rest/v1/profiles":
             rows = [{"id": 1, "email": "REAL-VALUE-MUST-NOT-APPEAR", "full_name": "x"}] if v else []
@@ -118,6 +119,19 @@ class LiveProbeTests(unittest.TestCase):
         self.assertNotIn("4eC39HqLyjWDarjtT1zdp7dc", blob)       # never full secrets
         self.assertNotIn("abc123456", blob)
         self.assertEqual(set(Handler.methods_seen), {"GET"})      # read-only
+
+    def test_tables_come_from_the_sites_scripts_when_listing_is_refused(self):
+        Handler.vulnerable, Handler.list_tables = True, False
+        try:
+            proc, rep = self.run_probe("--i-own-this", "--tables", "posts")
+        finally:
+            Handler.list_tables = True
+        titles = " | ".join(f["title"] for f in rep["findings"])
+        self.assertIn("`profiles` (312 rows)", titles)   # named in app.js
+        self.assertIn("`posts`", titles)                 # named with --tables
+        self.assertNotIn("`gone`", titles)               # named in app.js, does not exist
+        self.assertTrue(any("site's own scripts" in n for n in rep["notes"]))
+        self.assertTrue(any("Supabase table(s)" in c for c in rep["checked"]))
 
     def test_safe_app(self):
         Handler.vulnerable = False

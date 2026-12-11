@@ -81,6 +81,7 @@ The mistakes that actually get AI-built apps breached in their first week:
 | 🔑 | API keys hardcoded or committed in `.env` (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role, …) | PF001, PF003 |
 | 🌐 | Secrets behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, which are public by definition | PF002 |
 | 🗄️ | Supabase tables without Row Level Security, and policies that say `using (true)` | PF004, PF005 |
+| 🪣 | Supabase views that skip RLS, public storage buckets holding private files, edge functions anyone can call | PF022–PF024 |
 | 🔥 | Firebase rules left open or in test mode | PF006 |
 | 💳 | Stripe webhooks that never verify the signature | PF007 |
 | 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
@@ -116,8 +117,13 @@ and every NO-GO was checked by reading the code:
   rows, 11 let **any signed-in account** do it, 2 ship a secret inside the app, 4 fall back to a
   hard-coded auth secret, and 2 are unclear.
 
-One reviewer, code reading only, nothing was tested against a live system. The method, the
-numbers and the limits are in [`benchmark/NOTES.md`](benchmark/NOTES.md).
+Then the same 400 were used to look for what it misses: a loose pattern sweep and
+[gitleaks](https://github.com/gitleaks/gitleaks) were run over all of them and every extra hit was
+read. That found 3 real misses (now rules), 3 kinds of Supabase problem that had no rule (now
+PF022–PF024), and showed which "verify" leads were noise: one rule was 0 for 14 and was rewritten.
+
+One reviewer, code reading only. The method, the numbers and the limits are in
+[`benchmark/NOTES.md`](benchmark/NOTES.md).
 
 ## Fix it, then prove it
 

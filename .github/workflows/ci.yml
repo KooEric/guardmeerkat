@@ -26,3 +26,9 @@ jobs:
           history: "true"
           sarif: guardmeerkat.sarif
       - run: python3 -c "import json; d=json.load(open('guardmeerkat.sarif')); assert d['version']=='2.1.0'"
+  released-action:
+    # Proves the README example (the published tag) resolves and runs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: KooEric/guardmeerkat@v0.1.0

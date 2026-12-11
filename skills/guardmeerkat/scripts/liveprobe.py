@@ -86,6 +86,8 @@ class Probe:
         self.findings: list[Finding] = []
         self.requests = 0
         self.notes: list[str] = []
+        self.checked: list[str] = []      # what was actually looked at, so a clean result says what it covers
+        self.not_checked: list[str] = []  # checks that did not apply to this site
         self.extra_supabase = extra_supabase
         self.ctx = ssl.create_default_context()
 
@@ -133,6 +135,7 @@ class Probe:
                 texts[u] = body
         if len(seen) > MAX_JS:
             self.notes.append(f"only the first {MAX_JS} of {len(seen)} script files were read")
+        self.checked.append(f"the page and {len(texts) - 1} of its own script file(s) for keys and secrets")
         return texts
 
     def check_secrets(self, texts: dict[str, str]):
@@ -169,6 +172,8 @@ class Probe:
         keys += SB_KEY_RE.findall(blob)
         keys = list(dict.fromkeys(keys))
         if not urls or not keys:
+            self.not_checked.append("Supabase tables: " + ("a project URL but no anon key was found in what the site serves" if urls
+                                    else "no Supabase project is used from the browser (pass --supabase-url if yours is loaded later)"))
             return
         url, key = urls[0], keys[0]
         hdr = {"apikey": key, "Authorization": "Bearer " + key}
@@ -183,10 +188,12 @@ class Probe:
                 pass
         if not tables:
             self.notes.append("Supabase project found, but the table list is not exposed to the anon key; tables were not enumerated")
+            self.not_checked.append("Supabase tables: the project does not list its tables to the anon key, so none could be tried")
             return
         if len(tables) > MAX_TABLES:
             self.notes.append(f"only the first {MAX_TABLES} of {len(tables)} tables were checked")
         host = urllib.parse.urlsplit(url).netloc
+        self.checked.append(f"{min(len(tables), MAX_TABLES)} Supabase table(s) for rows an anonymous visitor can read")
         for tbl in tables[:MAX_TABLES]:
             st, h, body = self.get(f"{url}/rest/v1/{urllib.parse.quote(tbl)}?select=*&limit=1",
                                    {**hdr, "Prefer": "count=exact", "Range": "0-0"}, limit=200_000)
@@ -215,6 +222,11 @@ class Probe:
 
     def check_firebase(self, texts: dict[str, str]):
         blob = "\n".join(texts.values())
+        dbs, buckets = FB_DB_RE.findall(blob), FB_BUCKET_RE.findall(blob)
+        if dbs or buckets:
+            self.checked.append("Firebase database and storage for open read access")
+        else:
+            self.not_checked.append("Firebase: no Firebase database or bucket is referenced by the site")
         for db in list(dict.fromkeys(FB_DB_RE.findall(blob)))[:2]:
             st, _, body = self.get(db + "/.json?shallow=true&limitToFirst=1", limit=50_000)
             if st == 200 and body.strip() not in ("null", ""):
@@ -238,6 +250,7 @@ class Probe:
         checks = [("/.env", re.compile(r"^[A-Z][A-Z0-9_]{2,}\s*=\s*\S+", re.M), "Environment file is publicly downloadable"),
                   ("/.git/config", re.compile(r"\[core\]"), "Git repository is publicly downloadable"),
                   ("/.env.local", re.compile(r"^[A-Z][A-Z0-9_]{2,}\s*=\s*\S+", re.M), "Environment file is publicly downloadable")]
+        self.checked.append("whether " + ", ".join(c[0] for c in checks) + " can be downloaded")
         for path, rx, title in checks:
             st, h, body = self.get(self.base + path, limit=20_000)
             ctype = (h.get("Content-Type") or h.get("content-type") or "").lower()
@@ -292,7 +305,7 @@ def main(argv=None) -> int:
     bad = any(f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2 for f in p.findings)
     verdict = "EXPOSED" if bad else ("CHECK" if p.findings else "NOTHING-EXPOSED")
     report = {"tool": "guardmeerkat-liveprobe", "version": VERSION, "target": p.base, "verdict": verdict,
-              "requests_sent": p.requests, "notes": p.notes, "findings": [asdict(f) for f in p.findings]}
+              "requests_sent": p.requests, "checked": p.checked, "not_checked": p.not_checked, "notes": p.notes, "findings": [asdict(f) for f in p.findings]}
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
@@ -302,6 +315,11 @@ def main(argv=None) -> int:
         for f in p.findings:
             tag = "" if f.confidence == "confirmed" else " (verify)"
             print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.where}  {f.evidence}\n             fix: {f.fix}")
+        for c in p.checked:
+            print("  checked: " + c)
+        for c in p.not_checked:
+            print("  not checked: " + c)
+        print("  not checked: anything behind a login, and whether your API checks who is asking")
         for n in p.notes:
             print("  note: " + n)
     return 1 if bad else 0

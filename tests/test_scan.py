@@ -136,6 +136,41 @@ def run_skillscan(*paths):
         return proc.returncode, json.load(fh)
 
 
+class FalsePositiveTests(unittest.TestCase):
+    """Cases found by running on real projects that must stay quiet."""
+
+    def test_real_world_false_alarms_stay_quiet(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "package.json", json.dumps({"dependencies": {"vite": "6", "@supabase/supabase-js": "2", "hono": "4"}}))
+            # a committed .env that only holds public values
+            write(root, ".env", "VITE_GA_MEASUREMENT_ID=G-ABCDEFGH12\nVITE_SUPABASE_ANON_KEY=" + fake_jwt("anon") + "\n")
+            # schema for a different database in a repo that still imports supabase-js
+            write(root, "supabase/migrations/1.sql", "create table public.notes (id uuid);\nalter table public.notes enable row level security;\n")
+            write(root, "ops/neon/bootstrap.sql", "create table if not exists session (id text primary key);\n")
+            write(root, "db/schema.sql", "create table audit_log (id serial);\n")
+            # only an internal table name is interpolated
+            write(root, "scripts/count.mjs", "async function n(c, tableName){ return c.query(`select count(*) from ${tableName}`) }\n")
+            # LLM helper that is not a route, and a router with auth middleware
+            write(root, "workers/api/src/lib/ingest.ts", "import Anthropic from '@anthropic-ai/sdk'\nexport const run = () => new Anthropic().messages.create({})\n")
+            write(root, "workers/api/src/worker.ts",
+                  "import Anthropic from '@anthropic-ai/sdk'\napp.use('/admin/*', opsAccess)\napp.post('/admin/ingest', async (c) => new Anthropic().messages.create({}))\n")
+            subprocess.run(["git", "init", "-q", root], check=True)
+            subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+            code, rep = run(root)
+            self.assertEqual(rep["findings"], [], json.dumps(rep["findings"], indent=1))
+            self.assertEqual(code, 0)
+
+    def test_sql_outside_supabase_dir_needs_validation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "package.json", json.dumps({"dependencies": {"@supabase/supabase-js": "2"}}))
+            write(root, "schema.sql", "create table profiles (id uuid, email text);\n")
+            code, rep = run(root)
+            self.assertEqual([(f["rule"], f["confidence"]) for f in rep["findings"]], [("PF004", "needs_validation")])
+            self.assertEqual(code, 0)
+
+
 class SkillScanTests(unittest.TestCase):
     def test_malicious_skill_is_flagged(self):
         with tempfile.TemporaryDirectory() as d:

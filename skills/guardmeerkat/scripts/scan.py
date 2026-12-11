@@ -211,7 +211,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         b = os.path.basename(rel)
         if re.fullmatch(r"\.env(\.[a-z]+)?", b) and not is_example_file(rel) and b not in (".env.example", ".env.sample"):
             t = contents.get(rel, "")
-            has_value = re.search(r"^[A-Z0-9_]+\s*=\s*\S{8,}", t, re.M)
+            pairs = re.findall(r"^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*[\"']?(\S{8,})", t, re.M)
+            private = [n for n, v in pairs if not PLACEHOLDER.search(v) and not (
+                re.match(PUBLIC_PREFIX, n) and not PUBLIC_NEEDS.search(n)) and not PUBLIC_OK.search(n)]
+            has_value = bool(private)
             if tracked is not None and has_value:
                 add("PF003", "Environment file committed to git", "critical", "confirmed", rel, 1,
                     "Anyone who can see the repo (or its history) gets every secret in this file.",
@@ -315,6 +318,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                                  r"\.(?:query|execute)\s*\(\s*`[^`]*\$\{|"
                                  r"\.(?:execute|executescript)\s*\(\s*f[\"'][^\"']*\{|"
                                  r"\.(?:execute)\s*\(\s*[\"'][^\"']*[\"']\s*(?:%|\+)\s*\w", t):
+                stmt = line_text(t, line_of(t, m.start()))
+                interp = re.findall(r"(\w+)\s+\$?\{[^}]*\}", stmt)
+                if interp and all(w.lower() in ("from", "into", "table", "join", "update", "exists", "view", "index") for w in interp):
+                    continue  # only table/identifier names are interpolated; verify by hand if they come from users
                 add("PF011", "SQL query built with string interpolation", "high", "needs_validation", rel, line_of(t, m.start()),
                     "If any interpolated value comes from the user, this is SQL injection.",
                     "Use parameters: `db.query('... where id = $1', [id])` / Prisma tagged `$queryRaw`.")
@@ -343,7 +350,11 @@ def scan(root: str) -> tuple[list[Finding], dict]:
 
         # PF013: unauthenticated AI endpoint (billing abuse)
         is_route = re.search(r"(^|/)(api|routes|functions|server)/|route\.(t|j)s$|supabase/functions/", low) and not client
-        if is_route and not ex and re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I):
+        defines_handler = re.search(r"export\s+(?:async\s+)?function\s+(?:POST|GET|PUT|PATCH)\b|export\s+const\s+(?:POST|GET)\b|export\s+default\s+(?:async\s+)?function|"
+                                    r"\b(?:app|router|server)\.(?:post|get|all|put)\s*\(|Deno\.serve|serve\s*\(|@(?:app|router)\.(?:post|get)|defineEventHandler|"
+                                    r"NextApiRequest|RequestHandler|onRequest(?:Post|Get)?\b", t)
+        global_guard = re.search(r"\.use\s*\(\s*[\"'`][^\"'`]*[\"'`]\s*,\s*\w*(?:auth|access|guard|jwt|admin|session)\w*", t, re.I)
+        if is_route and defines_handler and not global_guard and not ex and re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I):
             if not re.search(r"getUser|getSession|auth\(\)|currentUser|getServerSession|verifyIdToken|requireAuth|isAuthenticated|"
                              r"clerk|jwt\.verify|jwtVerify|Authorization|withAuth|session\.user|auth\.uid|@login_required|Depends\(|"
                              r"\b(?:get|require|check|verify|validate|ensure)\w*(?:User|Profile|Session|Auth|Token|ApiKey)\w*\(", t) \
@@ -354,7 +365,9 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     "Require a signed-in user and add a per-user rate limit (e.g. Upstash Ratelimit) plus a hard spend cap.")
 
     # PF004/PF005 across all SQL
-    sql = {r: t for r, t in contents.items() if r.lower().endswith(".sql") and not is_example_file(r)}
+    other_db = re.compile(r"(^|/)(neon|planetscale|turso|d1|prisma|drizzle|sqlite|mysql|flyway|liquibase|alembic)(/|[-_.])", re.I)
+    sql = {r: t for r, t in contents.items() if r.lower().endswith(".sql") and not is_example_file(r) and not other_db.search(r)}
+    has_supabase_dir = any(r.startswith("supabase/") or "/supabase/" in r for r in sql)
     created: dict[str, tuple[str, int]] = {}
     rls_on: set[str] = set()
     for rel, t in sql.items():
@@ -383,8 +396,11 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     if project["supabase"]:
         for tbl, (rel, ln) in created.items():
             if tbl not in rls_on:
+                in_sb = rel.startswith("supabase/") or "/supabase/" in rel
+                if has_supabase_dir and not in_sb:
+                    continue  # the project keeps its Supabase schema elsewhere; this SQL is for another database
                 add("PF004", f"Supabase table `{tbl}` has no Row Level Security", "critical",
-                    "confirmed", rel, ln,
+                    "confirmed" if in_sb else "needs_validation", rel, ln,
                     "Tables in the public schema are readable and writable by anyone holding the anon key, which ships in your frontend.",
                     f"`alter table public.{tbl} enable row level security;` then add owner-scoped policies.")
 

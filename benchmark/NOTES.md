@@ -1,6 +1,6 @@
 # Benchmark notes
 
-This is a working log, not a headline. Numbers here are small-sample and single-reviewer.
+This is a working log. Every number here is single-reviewer and comes from reading code, not from testing live systems.
 
 ## Run 1 (2026-12-11): 160 public repos
 
@@ -43,6 +43,54 @@ in the code alone", nothing stronger.
 **Limits.** One reviewer read the evidence; nothing was tested against a live system and no key
 was ever used. Verdicts on policy intent ("is this table meant to be public?") are judgement calls.
 Repositories are not named here; owners of the affected ones should be told privately first.
+
+## Run 2 (2026-12-11): 400 repos drawn at random
+
+**Sample.** Run 1 was picked by search terms, so this one removes the picking. `sample.py` draws
+30 days at random (fixed seed) between 2026-06-01 and 2026-11-30, lists every public TypeScript
+repository created on those days that matches "supabase" (4,384 repos), drops the ones used in
+run 1 and those under 50 KB or over 200 MB, and draws 400 at random. All 400 cloned and scanned;
+the scanner recognised a Supabase app in 351 of them.
+
+**Verdicts.**
+
+| | NO-GO | share of 400 |
+|---|---|---|
+| Scanner as released in v0.1.0 | 62 | 15.5% |
+| After the fixes below | 32 | 8.0% |
+
+**What the 32 are**, after reading the code behind each one:
+
+| What the code shows | repos |
+|---|---|
+| A policy lets **anyone on the internet** update or delete every row of a table the app really uses (no later migration removes it) | 13 |
+| A policy lets **any signed-in account** update or delete every row. 8 of these apps have a sign-up, magic-link or OAuth flow in their own code; for the other 3 it depends on a project setting the repo does not show | 11 |
+| An LLM key, or a shared "app secret", shipped inside the browser or mobile bundle | 2 |
+| A hard-coded fallback for the auth secret (`process.env.JWT_SECRET \|\| "..."`): forgeable sessions if the variable is ever unset | 4 |
+| Unclear: open policy on a cache table nothing reads from the client; open policies in an app that talks to Postgres directly | 2 |
+
+Read strictly, 15 of 400 (3.8%) had a hole that needs no account and no luck; counting the apps
+where signing up is all it takes, 23 of 400 (5.8%).
+
+**What the 30 wrong verdicts taught the scanner** (each is now a regression test):
+
+- A later migration that drops the policy or the table wins over the earlier one that opened it.
+- The words `for all` inside a policy's *name* ("Enable read access for all users") are not `FOR ALL`.
+- Missing RLS is only a verdict when the SQL also grants the table to `anon`/`authenticated`.
+  Supabase stopped exposing new tables to the Data API by default (new projects from
+  2026-05-30, every project from 2026-10-30), so without a `GRANT` the repo alone cannot say
+  whether the table is reachable. It is now a lead to verify, and `revoke all ... from anon,
+  authenticated` clears it.
+- With `enable_signup = false` in `supabase/config.toml`, "any signed-in user" means invited staff.
+- Empty slots in a committed `.env.local`, a regex that strips a PEM header, a Firebase database
+  URL, `if resource.data.published == true`, vendored agent skills and CI files.
+- `dangerouslyAllowBrowser` where every user types in their own key.
+
+**Limits.** Still one reviewer. Nothing was tested against a live system, and no key or database
+was touched, so "anyone can" means "the committed SQL says anyone can". Only repos the scanner
+flagged were read: this measures how often a NO-GO is right, not how many problems it misses.
+"Matches supabase, TypeScript, created in these six months" is a slice of AI-built apps, not all
+of them. Repositories are not named; their owners have not been contacted.
 
 ## Also run on the author's own projects
 

@@ -150,7 +150,7 @@ SECRET_PATTERNS = [
     ("AWS access key id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     ("GitHub token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}"),
     ("Slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{20,}"),
-    ("Google service account private key", r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"),
+    ("Google service account private key", r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----(?:\\n|\s)*[A-Za-z0-9+/]{40,}"),
     ("Resend API key", r"\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}"),
     ("Twilio auth/API key", r"\bSK[0-9a-f]{32}\b"),
     ("SendGrid API key", r"\bSG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}\b"),
@@ -212,7 +212,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         b = os.path.basename(rel)
         if re.fullmatch(r"\.env(\.[a-z]+)?", b) and not is_example_file(rel) and b not in (".env.example", ".env.sample"):
             t = contents.get(rel, "")
-            pairs = re.findall(r"^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*[\"']?(\S{8,})", t, re.M)
+            pairs = re.findall(r"^[ \t]*(?:export[ \t]+)?([A-Za-z0-9_]+)[ \t]*=[ \t]*[\"']?(\S{8,})", t, re.M)
             def _is_private(n, v):
                 if PLACEHOLDER.search(v):
                     return False
@@ -262,8 +262,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         # PF002: secret behind a public env prefix
         for m in ([] if low.endswith((".py", ".rb", ".go", ".php")) else PUBLIC_SECRET_NAME.finditer(t)):
             name = m.group(1)
-            if PUBLIC_OK.search(name) or not PUBLIC_NEEDS.search(name) or ex:
-                continue
+            if PUBLIC_OK.search(name) or not PUBLIC_NEEDS.search(name) or ex or "FIREBASE_DATABASE_URL" in name:
+                continue  # (a Firebase Realtime Database URL is public configuration)
+            if low.startswith((".github/", ".agents/", ".cursor/", ".claude/", ".codex/")) or "/skills/" in low:
+                continue  # CI plumbing and vendored agent skills are not the app's bundle
             ln = line_of(t, m.start())
             sev = "critical" if re.search(r"SERVICE_ROLE|SECRET|PRIVATE|OPENAI|ANTHROPIC|STRIPE", name) else "high"
             add("PF002", f"Secret exposed through public env var {name}", sev, "confirmed", rel, ln,
@@ -275,8 +277,13 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         for m in re.finditer(r"dangerouslyAllowBrowser\s*:\s*true", t):
             if ex:
                 continue
-            add("PF008", "LLM API key used directly in the browser", "critical", "confirmed", rel, line_of(t, m.start()),
-                "Your OpenAI/Anthropic key is readable in devtools; strangers can run up your bill.",
+            # A key the app's owner ships (env var or literal) is exposed. A key each user types
+            # in for themselves ("bring your own key") is not, so that case is left to verify.
+            own_key = bool(re.search(r"apiKey\s*:\s*(?:import\.meta\.env|process\.env|Deno\.env|[\"'`]\S{20,})", t))
+            add("PF008", "LLM API key used directly in the browser", "critical", "confirmed" if own_key else "needs_validation",
+                rel, line_of(t, m.start()),
+                "Your OpenAI/Anthropic key is readable in devtools; strangers can run up your bill." if own_key else
+                "If the key is yours it is readable in devtools. If each user enters their own key, this is fine.",
                 "Proxy the call through a server route that checks the user's session and rate-limits.")
 
         # PF009: service role referenced from client code
@@ -292,7 +299,12 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         if not ex and (low.endswith(("firestore.rules", "storage.rules")) or os.path.basename(low) in ("firestore.rules", "storage.rules")):
             for m in re.finditer(r"allow\s+(?:read|write|read\s*,\s*write|write\s*,\s*read|get|list|create|update|delete)[^;]*?(?::\s*if\s+true\s*;|;)", t):
                 frag = m.group(0)
-                if ":" in frag and "true" not in frag:
+                if ":" in frag and not re.search(r":\s*if\s+true\s*;$", frag):
+                    continue  # `if x == true` is a real condition, only a bare `if true` is open
+                if re.match(r"allow\s+(read|list)\s*:", frag):
+                    add("PF006", "Firebase rule lets anyone read this path", "medium", "needs_validation", rel, line_of(t, m.start()),
+                        "Fine for public assets (avatars, published posts); a leak for anything per-user.",
+                        "If it is not meant to be public, require `request.auth != null` and ownership.")
                     continue
                 if re.match(r"allow\s+get\s*:", frag):
                     add("PF006", "Firebase rule lets anyone fetch a document by its ID", "medium", "needs_validation", rel, line_of(t, m.start()),
@@ -385,7 +397,24 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     created: dict[str, tuple[str, int]] = {}
     rls_on: set[str] = set()
     bulk_rls = False
-    for rel, raw in sql.items():
+    grant_all = False
+    # with sign-up switched off in supabase/config.toml, "any signed-in user" means invited staff only
+    def _signup_off(toml: str) -> bool:
+        section = ""
+        for line in toml.splitlines():
+            sm = re.match(r"\s*\[([A-Za-z0-9_.]+)\]\s*$", line)
+            if sm:
+                section = sm.group(1)
+            elif section == "auth" and re.match(r"\s*enable_signup\s*=\s*false", line):
+                return True
+        return False
+    signup_off = any(_signup_off(t) for r, t in contents.items() if r.endswith("supabase/config.toml"))
+    granted: set[str] = set()
+    revoked: set[str] = set()
+    dropped_tables: list[tuple[str, str, int]] = []
+    dropped: list[tuple[str, str, str, int]] = []
+    policy_leads: list = []
+    for rel, raw in sorted(sql.items()):
         # blank out comments but keep offsets so line numbers stay right
         t = re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), raw)
         t = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), t, flags=re.S)
@@ -398,8 +427,34 @@ def scan(root: str) -> tuple[list[Finding], dict]:
             created.setdefault(m.group(2).lower(), (rel, line_of(t, m.start())))
         for m in re.finditer(r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s+enable\s+row\s+level\s+security", t, re.I):
             rls_on.add(m.group(1).lower())
+        for m in re.finditer(r"grant\s+([^;]{1,200}?)\s+on\s+([^;]{1,400}?)\s+to\s+([^;]{1,200}?);", t, re.I | re.S):
+            if not re.search(r"\b(anon|authenticated|public)\b", m.group(3), re.I) or re.fullmatch(r"\s*usage\s*", m.group(1), re.I):
+                continue
+            target = m.group(2).lower()
+            if re.search(r"all\s+tables\s+in\s+schema\s+\"?public", target) or (re.search(r"^\s*tables\s*$", target) and "default privileges" in t[max(0, m.start() - 200):m.start()].lower()):
+                grant_all = True
+            elif not re.search(r"\b(schema|function|sequence|routine|type)s?\b", target):
+                for name in re.split(r"\s*,\s*", re.sub(r"^\s*table\s+", "", target)):
+                    granted.add(name.strip().strip('"').split(".")[-1].strip('"'))
+        for m in re.finditer(r"revoke\s+all(?:\s+privileges)?\s+on\s+([^;]{1,400}?)\s+from\s+([^;]{1,200}?);", t, re.I | re.S):
+            if re.search(r"\banon\b", m.group(2), re.I) and re.search(r"\bauthenticated\b", m.group(2), re.I):
+                for name in re.split(r"\s*,\s*", re.sub(r"^\s*table\s+", "", m.group(1).lower())):
+                    revoked.add(name.strip().strip('"').split(".")[-1].strip('"'))
+        for m in re.finditer(r"drop\s+table\s+(?:if\s+exists\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", t, re.I):
+            dropped_tables.append((m.group(1).lower(), rel, line_of(t, m.start())))
+        for m in re.finditer(r"drop\s+policy\s+(?:if\s+exists\s+)?(\"[^\"]+\"|[A-Za-z0-9_]+)\s+on\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", t, re.I):
+            dropped.append((m.group(1).strip('"').lower(), m.group(2).lower(), rel, m.start()))
         for m in re.finditer(r"create\s+policy\s+[^;]*?;", t, re.I | re.S):
             pol = m.group(0)
+            head = re.match(r"create\s+policy\s+(\"[^\"]+\"|[A-Za-z0-9_]+)\s+on\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", pol, re.I)
+            if head:
+                pname, ptable = head.group(1).strip('"').lower(), head.group(2).lower()
+                pol = pol[head.end():]  # the policy's name is free text: "... for all users" is not `for all`
+            else:
+                pname = ptable = ""
+
+            def lead(*a, _key=(pname, ptable, rel, m.start())):
+                policy_leads.append((_key, a))
             if re.search(r"(using|with\s+check)\s*\(\s*true\s*\)", pol, re.I):
                 cmd = re.search(r"\bfor\s+(all|select|insert|update|delete)\b", pol, re.I)
                 cmd = cmd.group(1).lower() if cmd else "all"
@@ -409,30 +464,45 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     continue  # service_role or a custom database role: not reachable with the browser keys
                 to_anon = not roles or any(x in ("anon", "public") for x in roles)
                 if cmd == "insert":
-                    add("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} insert rows", "medium", "needs_validation",
+                    lead("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} insert rows", "medium", "needs_validation",
                         rel, line_of(t, m.start()),
                         "Normal for public forms (contact, orders, waitlist). A problem if inserted rows can spoof another user or flood the table.",
                         "Add a check where it matters, e.g. `with check (auth.uid() = user_id)`, plus rate limiting or a captcha for public forms.")
                 elif cmd == "select":
-                    add("PF005", "RLS policy lets anyone read every row", "medium", "needs_validation", rel, line_of(t, m.start()),
+                    lead("PF005", "RLS policy lets anyone read every row", "medium", "needs_validation", rel, line_of(t, m.start()),
                         "Fine for truly public data (e.g. blog posts); a leak for anything per-user.",
                         "Scope it: `using (auth.uid() = user_id)`.")
                 else:
-                    add("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} {cmd} every row",
-                        "critical" if to_anon else "high", "confirmed", rel, line_of(t, m.start()),
+                    lead("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} {cmd} every row",
+                        "critical" if to_anon else "high", "confirmed" if to_anon or not signup_off else "needs_validation",
+                        rel, line_of(t, m.start()),
                         "`using (true)`/`with check (true)` turns RLS off for this operation.",
                         "Scope it to the owner: `using (auth.uid() = user_id) with check (auth.uid() = user_id)`.")
+    for (pname, ptable, rel, pos), a in policy_leads:
+        # a later migration (or a later line of the same file) that drops the policy wins
+        if pname and any(d[0] == pname and d[1] == ptable and (d[2] > rel or (d[2] == rel and d[3] > pos)) for d in dropped):
+            continue
+        add(*a)
     if project["supabase"]:
         for tbl, (rel, ln) in created.items():
-            if tbl not in rls_on:
+            if any(d[0] == tbl and (d[1] > rel or (d[1] == rel and d[2] > ln)) for d in dropped_tables):
+                continue  # a later migration removed the table
+            if tbl not in rls_on and not (tbl in revoked and tbl not in granted):
                 in_sb = rel.startswith("supabase/") or "/supabase/" in rel
                 if has_supabase_dir and not in_sb:
                     continue  # the project keeps its Supabase schema elsewhere; this SQL is for another database
                 if bulk_rls:
                     continue  # enabled dynamically for many tables at once
-                add("PF004", f"Supabase table `{tbl}` has no Row Level Security", "critical",
-                    "confirmed" if in_sb else "needs_validation", rel, ln,
-                    "Tables in the public schema are readable and writable by anyone holding the anon key, which ships in your frontend.",
+                # Supabase projects created after 30 May 2026 (and every table created after
+                # 30 Oct 2026) reach the Data API only through an explicit GRANT. Without one in
+                # the SQL we cannot tell from the repo alone whether the table is exposed.
+                exposed = grant_all or tbl in granted
+                add("PF004", f"Supabase table `{tbl}` has no Row Level Security",
+                    "critical" if exposed else "high",
+                    "confirmed" if in_sb and exposed else "needs_validation", rel, ln,
+                    ("The SQL grants this table to the browser roles, so anyone holding the anon key (it ships in your frontend) can read and write it."
+                     if exposed else
+                     "If this table is exposed to the Data API (older project, a GRANT run elsewhere, or the dashboard toggle), anyone holding the anon key can read and write it. Check the table's API access, or prove it with the live check."),
                     f"`alter table public.{tbl} enable row level security;` then add owner-scoped policies.")
 
     # de-duplicate by fingerprint

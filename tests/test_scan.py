@@ -161,6 +161,57 @@ class FalsePositiveTests(unittest.TestCase):
             self.assertEqual(rep["findings"], [], json.dumps(rep["findings"], indent=1))
             self.assertEqual(code, 0)
 
+    def test_benchmark_round_two_false_alarms(self):
+        """Each case is a pattern that produced a wrong NO-GO in the 400-repo benchmark."""
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "package.json", json.dumps({"dependencies": {"next": "15", "@supabase/supabase-js": "2", "@anthropic-ai/sdk": "1"}}))
+            write(root, "supabase/config.toml", "[api]\nschemas = [\"public\"]\n\n[auth]\nenable_signup = false\n\n[auth.email]\nenable_signup = true\n")
+            write(root, "supabase/migrations/001_init.sql",
+                  "create table public.notes (id uuid);\nalter table public.notes enable row level security;\n"
+                  # open at first, tightened by the next migration
+                  "create policy \"public access\" on public.notes for all using (true) with check (true);\n"
+                  # the words 'for all' are only in the policy's name
+                  "create policy \"Enable read access for all users\" on public.notes for select using (true);\n"
+                  # staff-only app: sign-up is switched off
+                  "create policy \"staff update\" on public.notes for update to authenticated using (true);\n"
+                  # removed later
+                  "create table public.old_items (id uuid);\n"
+                  # locked away from the browser roles
+                  "create table public.jobs (id uuid);\nrevoke all on public.jobs from public, anon, authenticated;\n")
+            write(root, "supabase/migrations/002_harden.sql",
+                  "drop policy \"public access\" on public.notes;\ndrop table if exists public.old_items cascade;\n")
+            # a committed env file whose secret slots are empty
+            write(root, ".env.local", "NEXT_PUBLIC_SUPABASE_URL=https://abcdefghijklmnop.supabase.co\nANTHROPIC_API_KEY=\nOTHER_API_KEY=\n")
+            # a regex that strips a PEM header is not a private key
+            write(root, "lib/fcm.ts", "export const body = (k: string) => k.replace(/-----BEGIN PRIVATE KEY-----/, '')\n")
+            # public Firebase config, and a real condition that happens to end in `== true`
+            write(root, "lib/firebase.ts", "export const url = process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL\n")
+            write(root, "firestore.rules", "service cloud.firestore {\n match /databases/{db}/documents {\n  match /posts/{id} {\n"
+                  "   allow read: if resource.data.published == true;\n   allow write: if false;\n  }\n }\n}\n")
+            # vendored agent skill and CI plumbing
+            write(root, ".agents/skills/x/scripts/speech.tsx", "const k = process.env.NEXT_PUBLIC_OPENAI_API_KEY\n")
+            write(root, ".github/workflows/test.yml", "env:\n  VITE_SUPABASE_SECRET_KEY: local\n")
+            # bring-your-own-key client
+            write(root, "src/ai/client.ts", "import Anthropic from '@anthropic-ai/sdk'\nexport const make = (key: string) => new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true })\n")
+            subprocess.run(["git", "init", "-q", root], check=True)
+            subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+            code, rep = run(root)
+            confirmed = [(f["rule"], f["file"], f["evidence"]) for f in rep["findings"] if f["confidence"] == "confirmed"]
+            self.assertEqual(confirmed, [], json.dumps(confirmed, indent=1))
+            self.assertEqual(code, 0)
+
+    def test_missing_rls_is_confirmed_only_with_a_grant(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "package.json", json.dumps({"dependencies": {"@supabase/supabase-js": "2"}}))
+            write(root, "supabase/migrations/1.sql", "create table public.a (id uuid);\ncreate table public.b (id uuid);\n"
+                  "grant select, insert on public.b to anon, authenticated;\n")
+            code, rep = run(root)
+            got = sorted((f["evidence"].split()[2], f["confidence"], f["severity"]) for f in rep["findings"] if f["rule"] == "PF004")
+            self.assertEqual(got, [("public.a", "needs_validation", "high"), ("public.b", "confirmed", "critical")])
+            self.assertEqual(code, 1)
+
     def test_sql_outside_supabase_dir_needs_validation(self):
         with tempfile.TemporaryDirectory() as d:
             root = os.path.join(d, "app")

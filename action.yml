@@ -1,0 +1,34 @@
+name: Guardmeerkat
+description: Pre-launch security check for AI-built apps. Blocks leaked keys, open Supabase/Firebase data and unverified webhooks before they ship.
+author: KooEric
+branding:
+  icon: shield
+  color: green
+inputs:
+  path:
+    description: Directory to scan
+    default: "."
+  min-severity:
+    description: Lowest severity to report (low, medium, high, critical)
+    default: high
+  history:
+    description: Also look for secrets that were committed and later deleted ("true" needs fetch-depth 0 on checkout)
+    default: "false"
+  sarif:
+    description: Write a SARIF file at this path (upload it with github/codeql-action/upload-sarif)
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GM_PATH: ${{ inputs.path }}
+        GM_MIN: ${{ inputs.min-severity }}
+        GM_HISTORY: ${{ inputs.history }}
+        GM_SARIF: ${{ inputs.sarif }}
+        GM_ROOT: ${{ github.action_path }}
+      run: |
+        args=("$GM_PATH" --min-severity "$GM_MIN")
+        if [ "$GM_HISTORY" = "true" ]; then args+=(--history); fi
+        if [ -n "$GM_SARIF" ]; then args+=(--sarif "$GM_SARIF"); fi
+        python3 "$GM_ROOT/skills/guardmeerkat/scripts/scan.py" "${args[@]}"

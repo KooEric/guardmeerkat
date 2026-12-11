@@ -24,8 +24,11 @@ may not be a security expert. Your output is a **GO / NO-GO verdict** and a shor
 Run the bundled scanner from the project root (Python 3, no installs needed):
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR:-.}/scripts/scan.py" . --json /tmp/guardmeerkat.json
+python3 "${CLAUDE_SKILL_DIR:-.}/scripts/scan.py" . --history --json /tmp/guardmeerkat.json
 ```
+
+`--history` also reports keys that were committed once and deleted later (rule PF015). They are
+still readable in old commits, so the fix is always to rotate the key.
 
 If `CLAUDE_SKILL_DIR` is not set, use the path of the directory that contains this SKILL.md.
 If Python is missing, skip to step 2 and do the checks in `references/checks.md` by hand.

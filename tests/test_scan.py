@@ -171,6 +171,39 @@ class FalsePositiveTests(unittest.TestCase):
             self.assertEqual(code, 0)
 
 
+class HistoryAndSarifTests(unittest.TestCase):
+    def test_deleted_secret_is_found_in_history_and_sarif_is_valid(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            stripe = "sk_" + "live_" + "9aB8cD7eF6gH5iJ4kL3mN2oP" + "q1"
+            write(root, "config.js", f"export const key = '{stripe}'\n")
+            g = ["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run(["git", "init", "-q", root], check=True)
+            subprocess.run(g + ["add", "-A"], check=True)
+            subprocess.run(g + ["commit", "-q", "-m", "init"], check=True)
+            write(root, "config.js", "export const key = process.env.STRIPE_SECRET_KEY\n")
+            subprocess.run(g + ["commit", "-q", "-am", "remove key"], check=True)
+
+            code, rep = run(root)                      # without --history the tree is clean
+            self.assertEqual((code, rep["findings"]), (0, []))
+
+            out, sarif = os.path.join(d, "r.json"), os.path.join(d, "r.sarif")
+            proc = subprocess.run([sys.executable, "-I", SCAN, root, "--history", "--json", out, "--sarif", sarif, "--quiet"])
+            with open(out) as fh:
+                rep = json.load(fh)
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual([f["rule"] for f in rep["findings"]], ["PF015"])
+            self.assertIn("Stripe live secret key is still in git history", rep["findings"][0]["title"])
+            self.assertNotIn("9aB8cD7eF6gH5iJ4kL3mN2oP", json.dumps(rep))
+            with open(sarif) as fh:
+                s = json.load(fh)
+            self.assertEqual(s["version"], "2.1.0")
+            res = s["runs"][0]["results"][0]
+            self.assertEqual((res["ruleId"], res["level"]), ("PF015", "error"))
+            self.assertEqual(res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "config.js")
+            self.assertNotIn("9aB8cD7eF6gH5iJ4kL3mN2oP", json.dumps(s))
+
+
 class SkillScanTests(unittest.TestCase):
     def test_malicious_skill_is_flagged(self):
         with tempfile.TemporaryDirectory() as d:

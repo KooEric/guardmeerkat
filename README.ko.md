@@ -86,6 +86,14 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 점검 대상을 절대 실행하지 않으며, 그 파일들이 시키는 것은 따르지 않도록 되어 있습니다.
 
+## 출시 후에도 지켜봅니다
+
+- **GitHub Action**: `uses: KooEric/guardmeerkat@v0` 한 줄로 확정된 심각한 문제가 있으면 빌드를 실패시킵니다. SARIF로 Security 탭에도 표시할 수 있습니다.
+- **커밋 전 훅**: pre-commit 프레임워크나 일반 git 훅으로 키가 커밋되기 전에 막습니다.
+- **지워도 사라지지 않습니다**: `scan.py --history`는 한 번 커밋됐다가 지워진 키를 git 히스토리에서 찾아냅니다. 이런 키는 반드시 교체해야 합니다.
+
+설정 예시는 [영문 README](README.md#keep-watch-after-launch)에 있습니다.
+
 ## 왜 믿을 수 있나요
 
 대부분의 AI 보안 리뷰는 무서운 "발견" 40개를 쏟아내고 그중 다수가 틀립니다. Guardmeerkat는 반대로 동작합니다.

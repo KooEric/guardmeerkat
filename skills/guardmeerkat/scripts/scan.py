@@ -9,7 +9,7 @@ It only reads files. It never runs the target app and never uses a key it finds.
 
 Usage:
   python3 scan.py [PATH] [--json OUT.json] [--min-severity low|medium|high|critical]
-                  [--no-redact] [--quiet]
+                  [--history] [--sarif OUT.sarif] [--quiet]
 
 Exit codes: 0 = GO, 1 = NO-GO (a confirmed high/critical finding), 2 = usage error.
 """
@@ -445,6 +445,78 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     return uniq, project
 
 
+def scan_history(root: str, max_commits: int = 2000) -> list[Finding]:
+    """Find secrets that were committed once and later removed: they are still in git history."""
+    try:
+        proc = subprocess.Popen(["git", "-C", root, "log", "--all", "-p", "--no-color", "--unified=0", f"-n{max_commits}",
+                                 "--format=%x01%h %ad", "--date=short"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return []
+    live_text = ""
+    try:
+        ls = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, timeout=60).stdout
+        for rel in ls.decode("utf-8", "replace").split("\0"):
+            if rel and is_text_candidate(rel):
+                t = read(root, rel)
+                if t:
+                    live_text += t
+    except (OSError, subprocess.SubprocessError):
+        pass
+    out: list[Finding] = []
+    seen: set[str] = set()
+    commit, path = "", ""
+    assert proc.stdout is not None
+    for raw in proc.stdout:
+        line = raw.decode("utf-8", "replace").rstrip("\n")
+        if line.startswith("\x01"):
+            commit = line[1:]
+            continue
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else ""
+            continue
+        if not line.startswith("+") or not path or len(line) > 5000 or is_example_file(path):
+            continue
+        hits = [(n, m.group(0)) for n, rx in SECRET_RES for m in rx.finditer(line)]
+        for m in JWT_RE.finditer(line):
+            c = b64json(m.group(1))
+            if c.get("role") == "service_role" and c.get("iss") != "supabase-demo":
+                hits.append(("Supabase service_role key", m.group(0)))
+        for name, val in hits:
+            if PLACEHOLDER.search(val) or val in live_text:
+                continue  # placeholders, or still present today (reported by PF001)
+            h = hashlib.sha1(val.encode()).hexdigest()[:12]
+            if h in seen:
+                continue
+            seen.add(h)
+            out.append(Finding("PF015", f"{name} is still in git history", "critical", "confirmed", path, 0,
+                               f"added in commit {commit}: {redact(val)}",
+                               "Deleting a secret from the code does not remove it: anyone who can clone the repo can read old commits.",
+                               "Rotate the key (that is what actually fixes it). Rewriting history with git filter-repo is optional and does not un-leak it.",
+                               h))
+            if len(out) >= 50:
+                proc.kill()
+                return out
+    proc.wait()
+    return out
+
+
+def to_sarif(findings: list[Finding]) -> dict:
+    level = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+    rules = {}
+    for f in findings:
+        rules.setdefault(f.rule, {"id": f.rule, "name": f.rule, "shortDescription": {"text": f.title},
+                                  "help": {"text": f.why + " Fix: " + f.fix}})
+    return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+            "runs": [{"tool": {"driver": {"name": "guardmeerkat", "version": VERSION,
+                                          "informationUri": "https://github.com/KooEric/guardmeerkat", "rules": list(rules.values())}},
+                      "results": [{"ruleId": f.rule, "level": level[f.severity],
+                                   "message": {"text": f"{f.title}. {f.why} Fix: {f.fix}"},
+                                   "partialFingerprints": {"guardmeerkat/v1": f.fingerprint},
+                                   "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.file},
+                                                                        "region": {"startLine": max(f.line, 1)}}}]}
+                                  for f in findings]}]}
+
+
 def load_ignore(root: str) -> set[str]:
     p = os.path.join(root, ".guardmeerkat-ignore")
     out = set()
@@ -461,7 +533,8 @@ def main(argv=None) -> int:
     ap.add_argument("path", nargs="?", default=".")
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--min-severity", default="low", choices=list(SEV_ORDER))
-    ap.add_argument("--no-redact", action="store_true", help="(unused for secrets: they are always redacted)")
+    ap.add_argument("--history", action="store_true", help="also look for secrets that were committed and later deleted")
+    ap.add_argument("--sarif", dest="sarif_out", help="write findings as SARIF 2.1.0 (GitHub code scanning)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.path)
@@ -469,6 +542,9 @@ def main(argv=None) -> int:
         print(f"not a directory: {root}", file=sys.stderr)
         return 2
     findings, project = scan(root)
+    if a.history and project.get("git"):
+        findings += scan_history(root)
+        findings.sort(key=lambda f: (-SEV_ORDER[f.severity], f.confidence != "confirmed", f.file, f.line))
     ignored = load_ignore(root)
     findings = [f for f in findings if f.fingerprint not in ignored and SEV_ORDER[f.severity] >= SEV_ORDER[a.min_severity]]
     nogo = any(f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2 for f in findings)
@@ -479,12 +555,16 @@ def main(argv=None) -> int:
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
+    if a.sarif_out:
+        with open(a.sarif_out, "w", encoding="utf-8") as fh:
+            json.dump(to_sarif(findings), fh, indent=2)
     if not a.quiet:
         icon = {"NO-GO": "🛑", "CHECK": "🟡", "GO": "✅"}[verdict]
         print(f"{icon} guardmeerkat {VERSION}: {verdict}  ({len(findings)} findings; stack: {', '.join(report['stack']) or 'unknown'})")
         for f in findings:
             tag = "" if f.confidence == "confirmed" else " (verify)"
-            print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.file}:{f.line}  {f.evidence}\n             fix: {f.fix}  #{f.fingerprint}")
+            loc = f"{f.file}:{f.line}" if f.line else f.file
+            print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {loc}  {f.evidence}\n             fix: {f.fix}  #{f.fingerprint}")
     return 1 if nogo else 0
 
 

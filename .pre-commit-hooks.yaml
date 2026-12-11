@@ -1,0 +1,7 @@
+- id: guardmeerkat
+  name: guardmeerkat (leaked keys, open data rules)
+  description: Stop a commit that would ship a secret or an open Supabase/Firebase rule.
+  entry: skills/guardmeerkat/scripts/precommit-entry.sh
+  language: script
+  pass_filenames: false
+  always_run: true

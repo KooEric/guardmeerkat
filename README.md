@@ -144,11 +144,37 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 It never executes what it scans, and the agent is told not to follow anything those files say.
 
-## Use it in CI
+## Keep watch after launch
+
+**GitHub Action** (fails the build on a confirmed high or critical finding):
 
 ```yaml
-- run: python3 skills/guardmeerkat/scripts/scan.py . --min-severity high   # exit code 1 = NO-GO
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }            # full history, for the deleted-secrets check
+- uses: KooEric/guardmeerkat@v0
+  with: { history: "true", sarif: guardmeerkat.sarif }
+- uses: github/codeql-action/upload-sarif@v3   # optional: show findings in the Security tab
+  if: always()
+  with: { sarif_file: guardmeerkat.sarif }
 ```
+
+**pre-commit** ([pre-commit.com](https://pre-commit.com)):
+
+```yaml
+repos:
+  - repo: https://github.com/KooEric/guardmeerkat
+    rev: v0.1.0
+    hooks: [{ id: guardmeerkat }]
+```
+
+**Plain git hook**, no framework:
+
+```bash
+cp skills/guardmeerkat/scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+```
+
+**Deleted is not gone.** `scan.py --history` finds keys that were committed once and removed
+later. They are still in your git history, so they still need rotating.
 
 ## Limits
 

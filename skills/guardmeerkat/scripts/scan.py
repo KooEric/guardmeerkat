@@ -119,8 +119,9 @@ def line_text(text: str, ln: int) -> str:
 
 def is_example_file(rel: str) -> bool:
     b = os.path.basename(rel).lower()
-    return any(t in b for t in (".example", ".sample", ".template", ".dist", "example.", "sample.")) or \
-        any(seg in rel.lower().split("/") for seg in ("test", "tests", "__tests__", "fixtures", "docs", "examples", "spec"))
+    return any(t in b for t in (".example", ".sample", ".template", ".dist", "example.", "sample.", ".test.", ".spec.", "_test.", "test_")) or \
+        any(seg in ("test", "tests", "__tests__", "fixtures", "docs", "examples", "spec", "e2e", "__mocks__", "mocks")
+            or "vulnerable" in seg or "insecure" in seg for seg in rel.lower().split("/"))
 
 
 def is_client_file(rel: str, text: str, project: dict) -> bool:
@@ -212,8 +213,16 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         if re.fullmatch(r"\.env(\.[a-z]+)?", b) and not is_example_file(rel) and b not in (".env.example", ".env.sample"):
             t = contents.get(rel, "")
             pairs = re.findall(r"^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*[\"']?(\S{8,})", t, re.M)
-            private = [n for n, v in pairs if not PLACEHOLDER.search(v) and not (
-                re.match(PUBLIC_PREFIX, n) and not PUBLIC_NEEDS.search(n)) and not PUBLIC_OK.search(n)]
+            def _is_private(n, v):
+                if PLACEHOLDER.search(v):
+                    return False
+                jm = JWT_RE.search(v)
+                if jm:
+                    return b64json(jm.group(1)).get("role") == "service_role"
+                if any(rx.search(v) for _, rx in SECRET_RES):
+                    return True
+                return bool(PUBLIC_NEEDS.search(n.upper())) and not PUBLIC_OK.search(n) and not re.search(r"(?i)^(sb_publishable_|pk_(live|test)_)", v)
+            private = [n for n, v in pairs if _is_private(n, v)]
             has_value = bool(private)
             if tracked is not None and has_value:
                 add("PF003", "Environment file committed to git", "critical", "confirmed", rel, 1,
@@ -280,10 +289,15 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 break
 
         # PF006: open Firebase rules
-        if low.endswith(("firestore.rules", "storage.rules")) or os.path.basename(low) in ("firestore.rules", "storage.rules"):
+        if not ex and (low.endswith(("firestore.rules", "storage.rules")) or os.path.basename(low) in ("firestore.rules", "storage.rules")):
             for m in re.finditer(r"allow\s+(?:read|write|read\s*,\s*write|write\s*,\s*read|get|list|create|update|delete)[^;]*?(?::\s*if\s+true\s*;|;)", t):
                 frag = m.group(0)
                 if ":" in frag and "true" not in frag:
+                    continue
+                if re.match(r"allow\s+get\s*:", frag):
+                    add("PF006", "Firebase rule lets anyone fetch a document by its ID", "medium", "needs_validation", rel, line_of(t, m.start()),
+                        "Fine for share-by-secret-link designs when listing is denied and IDs are unguessable; a leak otherwise.",
+                        "Confirm `allow list` is false and document IDs are long random values.")
                     continue
                 add("PF006", "Firebase rule allows access to everyone", "critical", "confirmed", rel, line_of(t, m.start()),
                     "Anyone with your (public) Firebase config can read or overwrite this data.",
@@ -293,7 +307,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     line_of(t, m.start()),
                     "Test-mode rules let anyone read and write the whole database until the date passes.",
                     "Replace with auth- and ownership-based rules before launch.")
-        if os.path.basename(low) == "database.rules.json":
+        if not ex and os.path.basename(low) == "database.rules.json":
             for m in re.finditer(r"\"\.(read|write)\"\s*:\s*(true|\"true\")", t):
                 add("PF006", "Realtime Database rule open to everyone", "critical", "confirmed", rel, line_of(t, m.start()),
                     "Anyone can read/write this path.", "Use `auth != null && auth.uid === $uid` style rules.")
@@ -370,21 +384,36 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     has_supabase_dir = any(r.startswith("supabase/") or "/supabase/" in r for r in sql)
     created: dict[str, tuple[str, int]] = {}
     rls_on: set[str] = set()
-    for rel, t in sql.items():
-        for m in re.finditer(r"create\s+table\s+(?:if\s+not\s+exists\s+)?((?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?)", t, re.I):
-            schema_q = m.group(1).lower()
-            if "." in schema_q and not schema_q.replace('"', "").startswith("public."):
-                continue
+    bulk_rls = False
+    for rel, raw in sql.items():
+        # blank out comments but keep offsets so line numbers stay right
+        t = re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), raw)
+        t = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), t, flags=re.S)
+        if re.search(r"(?:execute|format)\s*\(?[^;]{0,200}enable\s+row\s+level\s+security", t, re.I | re.S) or \
+                re.search(r"pg_tables|information_schema\.tables", t, re.I) and re.search(r"row\s+level\s+security", t, re.I):
+            bulk_rls = True  # RLS is switched on in a loop; table-by-table matching cannot see it
+        for m in re.finditer(r"create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:\"?([A-Za-z0-9_]+)\"?\.)?\"?([A-Za-z0-9_]+)\"?\s*\(", t, re.I):
+            if m.group(1) and m.group(1).lower() != "public":
+                continue  # other schemas are not exposed through the Data API by default
             created.setdefault(m.group(2).lower(), (rel, line_of(t, m.start())))
-        for m in re.finditer(r"alter\s+table\s+(?:only\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s+enable\s+row\s+level\s+security", t, re.I):
+        for m in re.finditer(r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s+enable\s+row\s+level\s+security", t, re.I):
             rls_on.add(m.group(1).lower())
         for m in re.finditer(r"create\s+policy\s+[^;]*?;", t, re.I | re.S):
             pol = m.group(0)
             if re.search(r"(using|with\s+check)\s*\(\s*true\s*\)", pol, re.I):
                 cmd = re.search(r"\bfor\s+(all|select|insert|update|delete)\b", pol, re.I)
                 cmd = cmd.group(1).lower() if cmd else "all"
-                to_anon = re.search(r"\bto\s+[^;]*\b(anon|public)\b", pol, re.I) or not re.search(r"\bto\s+", pol, re.I)
-                if cmd == "select":
+                role_m = re.search(r"\bto\s+([A-Za-z0-9_\", ]+?)\s+(?:using|with)\b", pol, re.I)
+                roles = [x.strip(' "').lower() for x in role_m.group(1).split(",")] if role_m else []
+                if roles and not any(x in ("anon", "public", "authenticated") for x in roles):
+                    continue  # service_role or a custom database role: not reachable with the browser keys
+                to_anon = not roles or any(x in ("anon", "public") for x in roles)
+                if cmd == "insert":
+                    add("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} insert rows", "medium", "needs_validation",
+                        rel, line_of(t, m.start()),
+                        "Normal for public forms (contact, orders, waitlist). A problem if inserted rows can spoof another user or flood the table.",
+                        "Add a check where it matters, e.g. `with check (auth.uid() = user_id)`, plus rate limiting or a captcha for public forms.")
+                elif cmd == "select":
                     add("PF005", "RLS policy lets anyone read every row", "medium", "needs_validation", rel, line_of(t, m.start()),
                         "Fine for truly public data (e.g. blog posts); a leak for anything per-user.",
                         "Scope it: `using (auth.uid() = user_id)`.")
@@ -399,6 +428,8 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 in_sb = rel.startswith("supabase/") or "/supabase/" in rel
                 if has_supabase_dir and not in_sb:
                     continue  # the project keeps its Supabase schema elsewhere; this SQL is for another database
+                if bulk_rls:
+                    continue  # enabled dynamically for many tables at once
                 add("PF004", f"Supabase table `{tbl}` has no Row Level Security", "critical",
                     "confirmed" if in_sb else "needs_validation", rel, ln,
                     "Tables in the public schema are readable and writable by anyone holding the anon key, which ships in your frontend.",

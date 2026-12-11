@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""guardmeerkat liveprobe: prove what your *deployed* app exposes, the way a stranger would see it.
+
+Given the public URL of an app YOU own, it:
+  1. downloads the page and its JavaScript bundles and looks for secrets shipped to the browser;
+  2. if it finds a Supabase project and anon key there, asks the Data API (read-only) which
+     tables an anonymous visitor can read, and reports table names, row counts and column names;
+  3. if it finds a Firebase config, checks whether the Realtime Database root or the Storage
+     bucket listing is open to everyone;
+  4. checks a few files that should never be served (/.env, /.git/config).
+
+Safety properties (do not weaken these):
+  - GET requests only. It never writes, updates, deletes, signs up or logs in.
+  - It never prints row values or full secrets: only counts, column names and 6-character prefixes.
+  - It only uses keys the site already hands to every visitor.
+  - It refuses to run without --i-own-this. Probing an app you do not own or have permission
+    to test may be illegal. Do not do it.
+
+Usage:
+  python3 liveprobe.py https://your-app.example --i-own-this [--json OUT.json] [--quiet]
+
+Exit codes: 0 = nothing exposed, 1 = confirmed exposure, 2 = usage / network error.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import re
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, asdict
+
+VERSION = "0.1.0"
+UA = "guardmeerkat-liveprobe/" + VERSION
+TIMEOUT = 15
+MAX_JS = 25
+MAX_BYTES = 4_000_000
+MAX_TABLES = 40
+SEV_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+SECRET_PATTERNS = [
+    ("Stripe live secret key", r"\b(?:sk|rk)_live_[0-9A-Za-z]{20,}"),
+    ("OpenAI API key", r"\bsk-(?:proj-|svcacct-|admin-)[A-Za-z0-9_\-]{32,}"),
+    ("Anthropic API key", r"\bsk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_\-]{40,}"),
+    ("AWS access key id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    ("GitHub token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}"),
+    ("Slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{20,}"),
+    ("Private key", r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"),
+    ("SendGrid API key", r"\bSG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}\b"),
+    ("Resend API key", r"\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}"),
+]
+SECRET_RES = [(n, re.compile(p)) for n, p in SECRET_PATTERNS]
+JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.([A-Za-z0-9_\-]{20,})\.[A-Za-z0-9_\-]{10,}")
+SB_KEY_RE = re.compile(r"\bsb_publishable_[A-Za-z0-9_\-]{20,}")
+SB_SECRET_RE = re.compile(r"\bsb_secret_[A-Za-z0-9_\-]{20,}")
+SB_URL_RE = re.compile(r"https://[a-z0-9]{16,24}\.supabase\.co")
+FB_DB_RE = re.compile(r"https://[a-z0-9\-]+(?:-default-rtdb)?(?:\.[a-z0-9\-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)")
+FB_BUCKET_RE = re.compile(r"[\"']([a-z0-9\-]+\.(?:appspot\.com|firebasestorage\.app))[\"']")
+SCRIPT_RE = re.compile(r"<script[^>]+src=[\"']([^\"']+)[\"']", re.I)
+PRELOAD_RE = re.compile(r"<link[^>]+href=[\"']([^\"']+\.m?js(?:\?[^\"']*)?)[\"']", re.I)
+SENSITIVE_COL = re.compile(r"(?i)e[-_]?mail|phone|mobile|passw|token|secret|address|birth|ssn|card|iban|salary|api[-_]?key|stripe|"
+                           r"full[-_]?name|first[-_]?name|last[-_]?name|ip[-_]?addr|lat|lng|location")
+
+
+@dataclass
+class Finding:
+    rule: str
+    title: str
+    severity: str
+    confidence: str
+    where: str
+    evidence: str
+    why: str
+    fix: str
+    fingerprint: str = ""
+
+
+class Probe:
+    def __init__(self, base: str, extra_supabase: str | None = None):
+        self.base = base.rstrip("/")
+        self.findings: list[Finding] = []
+        self.requests = 0
+        self.notes: list[str] = []
+        self.extra_supabase = extra_supabase
+        self.ctx = ssl.create_default_context()
+
+    def get(self, url: str, headers: dict | None = None, limit: int = MAX_BYTES):
+        """GET only. Returns (status, headers, body_text) or (None, {}, '')."""
+        self.requests += 1
+        req = urllib.request.Request(url, method="GET", headers={"User-Agent": UA, **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.ctx) as r:
+                return r.status, dict(r.headers), r.read(limit).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            try:
+                body = e.read(20000).decode("utf-8", "replace")
+            except Exception:
+                body = ""
+            return e.code, dict(e.headers or {}), body
+        except Exception as e:  # network errors, TLS, timeouts
+            self.notes.append(f"could not fetch {url.split('?')[0]}: {type(e).__name__}")
+            return None, {}, ""
+
+    def add(self, rule, title, sev, conf, where, evidence, why, fix):
+        fp = hashlib.sha1(f"{rule}|{where}|{title}".encode()).hexdigest()[:12]
+        if not any(f.fingerprint == fp for f in self.findings):
+            self.findings.append(Finding(rule, title, sev, conf, where, evidence[:300], why, fix, fp))
+
+    # ------------------------------------------------------------------ steps
+    def collect_bundles(self) -> dict[str, str]:
+        st, _, html = self.get(self.base + "/")
+        if st is None:
+            return {}
+        texts = {self.base + "/": html}
+        srcs = SCRIPT_RE.findall(html) + PRELOAD_RE.findall(html)
+        origin = urllib.parse.urlsplit(self.base)
+        seen = []
+        for s in srcs:
+            u = urllib.parse.urljoin(self.base + "/", s)
+            pu = urllib.parse.urlsplit(u)
+            if pu.netloc != origin.netloc:  # only the app's own files, never third-party CDNs
+                continue
+            if u not in seen:
+                seen.append(u)
+        for u in seen[:MAX_JS]:
+            st, _, body = self.get(u)
+            if st == 200:
+                texts[u] = body
+        if len(seen) > MAX_JS:
+            self.notes.append(f"only the first {MAX_JS} of {len(seen)} script files were read")
+        return texts
+
+    def check_secrets(self, texts: dict[str, str]):
+        for u, t in texts.items():
+            path = urllib.parse.urlsplit(u).path or "/"
+            for name, rx in SECRET_RES:
+                m = rx.search(t)
+                if m:
+                    self.add("LP001", f"{name} is served to every visitor", "critical", "confirmed", path,
+                             m.group(0)[:6] + "…******",
+                             "Anyone who opens your site can copy this key from the page source.",
+                             "Revoke and rotate it now, then move the call to server-side code.")
+            m = SB_SECRET_RE.search(t)
+            if m:
+                self.add("LP001", "Supabase secret key is served to every visitor", "critical", "confirmed", path,
+                         m.group(0)[:16] + "…******", "This key bypasses Row Level Security: full access to your database.",
+                         "Rotate it in Supabase > Settings > API keys and use it only on the server.")
+            for m in JWT_RE.finditer(t):
+                claims = b64json(m.group(1))
+                if claims.get("role") == "service_role":
+                    self.add("LP001", "Supabase service_role key is served to every visitor", "critical", "confirmed", path,
+                             m.group(0)[:6] + "…******", "This key bypasses Row Level Security: full access to your database.",
+                             "Rotate the JWT secret in Supabase > Settings > API and use the key only on the server.")
+
+    def check_supabase(self, texts: dict[str, str]):
+        blob = "\n".join(texts.values())
+        urls = list(dict.fromkeys(SB_URL_RE.findall(blob)))
+        if self.extra_supabase:
+            urls.insert(0, self.extra_supabase.rstrip("/"))
+        keys = []
+        for m in JWT_RE.finditer(blob):
+            if b64json(m.group(1)).get("role") == "anon":
+                keys.append(m.group(0))
+        keys += SB_KEY_RE.findall(blob)
+        keys = list(dict.fromkeys(keys))
+        if not urls or not keys:
+            return
+        url, key = urls[0], keys[0]
+        hdr = {"apikey": key, "Authorization": "Bearer " + key}
+        st, _, body = self.get(url + "/rest/v1/", hdr)
+        tables: list[str] = []
+        if st == 200:
+            try:
+                spec = json.loads(body)
+                tables = sorted((spec.get("definitions") or {}).keys()) or \
+                    sorted(p.strip("/") for p in (spec.get("paths") or {}) if p.strip("/") and not p.startswith("/rpc/"))
+            except ValueError:
+                pass
+        if not tables:
+            self.notes.append("Supabase project found, but the table list is not exposed to the anon key; tables were not enumerated")
+            return
+        if len(tables) > MAX_TABLES:
+            self.notes.append(f"only the first {MAX_TABLES} of {len(tables)} tables were checked")
+        host = urllib.parse.urlsplit(url).netloc
+        for tbl in tables[:MAX_TABLES]:
+            st, h, body = self.get(f"{url}/rest/v1/{urllib.parse.quote(tbl)}?select=*&limit=1",
+                                   {**hdr, "Prefer": "count=exact", "Range": "0-0"}, limit=200_000)
+            if st not in (200, 206):
+                continue
+            try:
+                rows = json.loads(body)
+            except ValueError:
+                continue
+            if not isinstance(rows, list) or not rows:
+                continue  # RLS on (or empty): nothing visible to anonymous visitors
+            cols = sorted(rows[0].keys()) if isinstance(rows[0], dict) else []
+            total = (h.get("Content-Range") or h.get("content-range") or "").split("/")[-1]
+            total = total if total.isdigit() else "at least 1"
+            sens = [c for c in cols if SENSITIVE_COL.search(c)]
+            if sens:
+                self.add("LP002", f"Anyone can read table `{tbl}` ({total} rows), including {', '.join(sens[:5])}", "critical",
+                         "confirmed", f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
+                         "An anonymous visitor with the key from your page source can download these rows right now.",
+                         f"alter table public.{tbl} enable row level security;  then add owner-scoped policies.")
+            else:
+                self.add("LP002", f"Anyone can read table `{tbl}` ({total} rows)", "medium", "needs_validation",
+                         f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
+                         "Fine if this is public content (posts, products). A leak if it is per-user data.",
+                         "If it is not meant to be public, enable RLS and add policies.")
+
+    def check_firebase(self, texts: dict[str, str]):
+        blob = "\n".join(texts.values())
+        for db in list(dict.fromkeys(FB_DB_RE.findall(blob)))[:2]:
+            st, _, body = self.get(db + "/.json?shallow=true&limitToFirst=1", limit=50_000)
+            if st == 200 and body.strip() not in ("null", ""):
+                try:
+                    keys = sorted(json.loads(body).keys())[:15] if isinstance(json.loads(body), dict) else []
+                except ValueError:
+                    keys = []
+                self.add("LP003", "Firebase Realtime Database is readable by everyone", "critical", "confirmed",
+                         urllib.parse.urlsplit(db).netloc, "top-level keys: " + ", ".join(keys),
+                         "Anyone can download the whole database without signing in.",
+                         "Set rules to require auth and ownership; remove `\".read\": true`.")
+        for bucket in list(dict.fromkeys(FB_BUCKET_RE.findall(blob)))[:2]:
+            st, _, body = self.get(f"https://firebasestorage.googleapis.com/v0/b/{bucket}/o?maxResults=1", limit=50_000)
+            if st == 200 and '"items"' in body:
+                self.add("LP003", "Firebase Storage bucket can be listed by everyone", "high", "confirmed", bucket,
+                         "file listing returned without authentication",
+                         "Anyone can enumerate and download every uploaded file.",
+                         "In storage.rules, require `request.auth != null` and scope paths to the owner.")
+
+    def check_files(self):
+        checks = [("/.env", re.compile(r"^[A-Z][A-Z0-9_]{2,}\s*=\s*\S+", re.M), "Environment file is publicly downloadable"),
+                  ("/.git/config", re.compile(r"\[core\]"), "Git repository is publicly downloadable"),
+                  ("/.env.local", re.compile(r"^[A-Z][A-Z0-9_]{2,}\s*=\s*\S+", re.M), "Environment file is publicly downloadable")]
+        for path, rx, title in checks:
+            st, h, body = self.get(self.base + path, limit=20_000)
+            ctype = (h.get("Content-Type") or h.get("content-type") or "").lower()
+            if st == 200 and "text/html" not in ctype and rx.search(body):
+                names = re.findall(r"^([A-Z][A-Z0-9_]{2,})\s*=", body, re.M)[:10]
+                self.add("LP004", title, "critical", "confirmed", path,
+                         ("variable names: " + ", ".join(names)) if names else "file contents returned",
+                         "Every secret in it (or your whole source history) can be downloaded by anyone.",
+                         "Stop serving the file, then rotate every key it contained.")
+
+    def run(self):
+        texts = self.collect_bundles()
+        if not texts:
+            return False
+        self.check_secrets(texts)
+        self.check_supabase(texts)
+        self.check_firebase(texts)
+        self.check_files()
+        self.findings.sort(key=lambda f: (-SEV_ORDER[f.severity], f.confidence != "confirmed", f.where))
+        return True
+
+
+def b64json(seg: str) -> dict:
+    try:
+        return json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)))
+    except Exception:
+        return {}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Prove what your deployed app exposes (read-only, your own app only)")
+    ap.add_argument("url")
+    ap.add_argument("--i-own-this", action="store_true", help="confirm you own this app or have written permission to test it")
+    ap.add_argument("--supabase-url", help="your Supabase project URL, if it is not found in the page")
+    ap.add_argument("--json", dest="json_out")
+    ap.add_argument("--quiet", action="store_true")
+    a = ap.parse_args(argv)
+    pu = urllib.parse.urlsplit(a.url)
+    local = pu.hostname in ("localhost", "127.0.0.1", "::1")
+    if pu.scheme not in ("https", "http") or not pu.netloc or (pu.scheme == "http" and not local):
+        print("give the full https:// URL of your deployed app", file=sys.stderr)
+        return 2
+    if not a.i_own_this:
+        print("Refusing to run: liveprobe sends requests to a live site.\n"
+              "Only use it on an app you own or have written permission to test, then add --i-own-this.", file=sys.stderr)
+        return 2
+    p = Probe(f"{pu.scheme}://{pu.netloc}{pu.path}", extra_supabase=a.supabase_url)
+    ok = p.run()
+    if not ok:
+        print("could not reach " + a.url, file=sys.stderr)
+        return 2
+    bad = any(f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2 for f in p.findings)
+    verdict = "EXPOSED" if bad else ("CHECK" if p.findings else "NOTHING-EXPOSED")
+    report = {"tool": "guardmeerkat-liveprobe", "version": VERSION, "target": p.base, "verdict": verdict,
+              "requests_sent": p.requests, "notes": p.notes, "findings": [asdict(f) for f in p.findings]}
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=2)
+    if not a.quiet:
+        icon = {"EXPOSED": "🛑", "CHECK": "🟡", "NOTHING-EXPOSED": "✅"}[verdict]
+        print(f"{icon} guardmeerkat liveprobe {VERSION}: {verdict}  ({len(p.findings)} findings, {p.requests} GET requests to {p.base})")
+        for f in p.findings:
+            tag = "" if f.confidence == "confirmed" else " (verify)"
+            print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.where}  {f.evidence}\n             fix: {f.fix}")
+        for n in p.notes:
+            print("  note: " + n)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

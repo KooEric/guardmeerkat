@@ -103,6 +103,25 @@ It is also safe to run on code you don't trust yet:
 
 Intentional finding? Put its fingerprint in `.guardmeerkat-ignore` and it won't come back.
 
+## Prove it on the live app
+
+Reading code tells you what looks wrong. `liveprobe` tells you what a stranger can reach **right now**.
+Give it the URL of an app you own:
+
+```
+> my app is live at https://myapp.example, is it exposed?
+
+## Guardmeerkat: 🛑 EXPOSED RIGHT NOW
+
+1. Anyone can read table `profiles` (312 rows), including email, full_name
+   What can happen: the anon key in your page source lets any visitor download these rows today.
+   Fix: alter table public.profiles enable row level security;  + owner-only policy
+```
+
+It uses only what your site already hands to every visitor, sends GET requests only, and reports
+table names, row counts and column names: never row values, never full keys. It refuses to run
+without `--i-own-this`, and the agent is told to ask you first. Only test apps you own.
+
 ## It also watches your agent
 
 Skills, plugins and MCP servers run with your agent's permissions, and anyone can publish one.

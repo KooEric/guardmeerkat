@@ -5,6 +5,13 @@ AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-G
 
 <p align="center"><a href="README.md">English</a></p>
 
+<p align="center">
+<a href="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml"><img src="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/KooEric/guardmeerkat/releases"><img src="https://img.shields.io/github/v/release/KooEric/guardmeerkat" alt="release"></a>
+<img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="zero dependencies">
+<a href="LICENSE"><img src="https://img.shields.io/github/license/KooEric/guardmeerkat" alt="license"></a>
+</p>
+
 ---
 
 Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올리기 전에 에이전트에게 한 가지만 물어보세요.
@@ -12,6 +19,20 @@ Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올�
 ```
 > 내 앱 출시해도 안전해?
 ```
+
+## 10초 만에 써 보기
+
+설치도 계정도 필요 없고, 어디로도 전송하지 않습니다. 프로젝트 폴더에서:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
+```
+
+<p align="center"><img src="assets/report.png" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO, 출시 전에 고칠 것 8개와 각각의 파일, 이유, 수정 방법"></p>
+
+위 화면은 구멍을 일부러 심고 [정답지](examples/tablemate/ANSWERS.md)를 공개한 데모 앱 [`examples/tablemate`](examples/tablemate)의 실제 결과입니다. 모든 항목에 파일과 줄, 공격자가 할 수 있는 일, 고치는 방법이 붙습니다. 확실한 문제와 확인이 필요한 문제를 나눠 보여 주고, 괜찮아 보이는 것은 한 줄로만 적습니다.
+
+**믿을 수 있는 이유:** 무작위로 뽑은 공개 Supabase 프로젝트 400개로 다듬었고 NO-GO는 전부 사람이 읽어 확인했습니다([수치와 한계](#실제-저장소로-검증했습니다)). 그리고 구멍을 미리 아는 앱으로 채점합니다.
 
 ## 설치
 
@@ -47,6 +68,8 @@ python3 scan.py .
 | 🔑 | 코드나 커밋된 `.env`에 들어 있는 API 키 (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role 등) |
 | 🌐 | `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` 뒤에 둔 비밀 값 (이 접두사는 곧 공개입니다) |
 | 🗄️ | Row Level Security가 꺼진 Supabase 테이블, `using (true)` 정책 |
+| 🪣 | RLS를 건너뛰는 Supabase 뷰, 개인 파일이 담긴 공개 스토리지 버킷, 누구나 호출할 수 있는 엣지 함수 |
+| 🪪 | 서비스 롤 키로 요청에 담긴 id의 행을 가져오면서 소유자를 확인하지 않는 서버 코드 |
 | 🔥 | 열려 있거나 테스트 모드인 Firebase 규칙 |
 | 💳 | 서명을 검증하지 않는 Stripe 웹훅 |
 | 🤖 | 브라우저에 노출된 LLM 키, 인증과 호출 제한이 없는 AI 엔드포인트 (요금 폭탄) |
@@ -98,7 +121,7 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 ## 정답이 있는 앱으로 직접 확인하기
 
-[`examples/tablemate`](examples/tablemate)는 구멍 13개와 안전한 닮은꼴 10개를 일부러 심어 둔 작은 식당 예약 앱이고, [정답지](examples/tablemate/ANSWERS.md)가 함께 있습니다. 코드 스캔은 13개 중 12개를 찾고 닮은꼴은 하나도 낮은 참고 수준 위로 올리지 않습니다. 놓친 하나는 소유자 확인이 빠진 로직 버그입니다. 데이터베이스 구멍은 실제 PostgreSQL과 PostgREST에 공격자의 요청을 수정 전후로 보내서 확인했습니다.
+[`examples/tablemate`](examples/tablemate)는 구멍 13개와 안전한 닮은꼴 10개를 일부러 심어 둔 작은 식당 예약 앱이고, [정답지](examples/tablemate/ANSWERS.md)가 함께 있습니다. 0.3.0 버전은 13개 중 12개를 찾았고 닮은꼴은 하나도 낮은 참고 수준 위로 올리지 않았습니다. 놓친 하나(소유자 확인 누락)를 계기로 PF025 규칙을 만들었습니다. 데이터베이스 구멍은 실제 PostgreSQL과 PostgREST에 공격자의 요청을 수정 전후로 보내서 확인했습니다.
 
 ## 고치고, 고쳐졌는지 증명합니다
 

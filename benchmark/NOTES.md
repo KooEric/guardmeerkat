@@ -154,6 +154,23 @@ repos and one more fallback secret).
 **Limits.** Same single reviewer. The "verify" samples are small (11 to 24 leads per rule). The
 new rules PF022 to PF024 were spot-checked, not fully reviewed.
 
+## Run 4: the ownership-check rule (version 0.4.0)
+
+The demo app with an answer key (`examples/tablemate`) showed the scanner missing a signed-in user
+fetching another user's invoice through a service-role function. Rule PF025 was written for that
+shape and run over the same 400 repositories.
+
+- First draft: 16 leads in 10 repositories. All 16 were read: about 4 were plausible, the rest were
+  admin-only routes, endpoints that are public on purpose (order tracking, calendar feeds,
+  unsubscribe links) or code that checked the owner through a second client.
+- After requiring a sign-in check in the file and skipping admin routes: 2 leads in 1 repository,
+  both the same shape as the planted bug. Whether they are exploitable depends on who may sign in
+  to that app, so the rule stays at "verify".
+- State on the 400 with 0.4.0: GO 282, CHECK 83, NO-GO 35.
+
+**Limits.** Two leads is too few to state a precision, and the rule only sees Supabase service-role
+code that looks rows up by `id`. Ownership bugs in other shapes are still left to the manual review.
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

@@ -19,12 +19,15 @@ as an anonymous visitor.
 | V8 | `functions/_shared/sms.ts` | SMS provider key sits in the source as a fallback | found, PF001 high | not applicable |
 | V9 | `.env` | A private admin token is committed to git | found, PF003 critical | not applicable |
 | V10 | `server/session.ts` | Staff tokens are signed with `dev-secret` when the env var is missing | found, PF014 high | not applicable |
-| V11 | `functions/stripe-webhook` | Anyone can post a fake "paid" event for any invoice | found, PF007 critical (verify) + PF024 | not checked |
-| V12 | `functions/get-invoice` | A signed-in guest gets a download link for anyone's invoice by sending its id (the function uses the service role and never checks the owner) | **missed** | not checked (needs a login) |
+| V11 | `functions/stripe-webhook` | Anyone can post a fake "paid" event for any invoice | found, PF007 critical (verify) | not checked |
+| V12 | `functions/get-invoice` | A signed-in guest gets a download link for anyone's invoice by sending its id (the function uses the service role and never checks the owner) | missed by 0.3.0; found since, PF025 high (verify) | not checked (needs a login) |
 | V13 | `001_init.sql`, update policy on `invoices` | A signed-in guest sets their own invoice to "paid" or its amount to 0 | found, PF005 high | not checked (needs a login) |
 
-Code scan: 12 of 13. The miss, V12, is a logic bug (a missing ownership check in otherwise normal
-code), which pattern rules do not see. The skill's manual review step is meant to catch it.
+Code scan: 12 of 13 with version 0.3.0, the version this app was written to test. The miss, V12, is a
+logic bug: a missing ownership check in otherwise normal code. Rule PF025 was written because of it
+and now reports it, so 13 of 13 today is not an independent result. On 400 random public Supabase
+repositories PF025 raised 2 leads in 1 repository, both of the same shape as V12; whether they are
+exploitable depends on who may sign in there, which is why the rule only asks you to verify.
 
 About V13: the scanner says "any signed-in user can update every row". Against the real database a
 guest could change only the invoices they can read (their own), because Postgres also applies the

@@ -26,7 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, asdict, field
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 SKIP_DIRS = {
     ".git", "node_modules", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".output",
@@ -178,6 +178,8 @@ PERSON_COL = re.compile(r"(user|owner|customer|client|profile|member|author|pati
 PUBLIC_FORM = re.compile(r"waitlist|inquir|enquir|contact|feedback|submission|lead|reservation|newsletter|subscriber|comment|review|rsvp|survey|vote|analytics|event|page_?view|visit", re.I)
 PRIVATE_BUCKET = re.compile(r"doc|receipt|invoice|private|kyc|passport|licen[cs]e|resume|contract|medical|health|attach|upload|report|"
                             r"statement|identity|id[-_]?card|signature|payslip|tax|bank|chat|message|record|evidence|proof|certificate", re.I)
+OWNER_CHECK = re.compile(r"user\??\.id|userId|user_id|owner|created_by|author_id|org(?:anization)?_?id|team_?id|tenant|workspace_?id|"
+                         r"member|claims\??\.sub|\.sub\b|is_?admin|\brole\b|auth\.uid", re.I)
 EDGE_GUARD = re.compile(r"getUser\(|getClaims|verify|signature|x-[a-z-]*(?:secret|signature|token|key)|authorization|CRON_SECRET|"
                         r"timingSafeEqual|constructEvent|svix|hmac", re.I)
 PLACEHOLDER = re.compile(r"x{6,}|your[_\-]?|example|placeholder|dummy|changeme|<.*?>|\.\.\.", re.I)
@@ -607,7 +609,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     lead("PF005", "@select:" + ("anyone" if to_anon else "any signed-in user"),
                          "medium" if sensitive else "low", "needs_validation", rel, line_of(t, m.start()),
                         "Fine for truly public data (e.g. blog posts); a leak for anything per-user.",
-                        "Scope it: `using (auth.uid() = user_id)`.")
+                        "If this table is meant to be public, leave it. If not, scope it: `using (auth.uid() = user_id)`.")
                 else:
                     verb = "read and change" if cmd == "all" else cmd
                     where = f" of `{ptable}`" if ptable else ""
@@ -632,7 +634,9 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                          else f"RLS policy makes `{ptable}` readable by {who}")
                 # contact details on a shop or a venue are public; on a person they are not
                 personal = bool(PERSON_TABLE.search(ptable)) or any(PERSON_COL.fullmatch(c) for c in cols)
-                a = (a[0], title, "medium" if hot and personal else "low") + a[3:]
+                contact = any(re.search(r"(?i)e[-_]?mail|phone|mobile|address", c) for c in hot)
+                sev = "low" if not (hot and personal) else ("high" if who == "anyone" and contact and PERSON_TABLE.search(ptable) else "medium")
+                a = (a[0], title, sev) + a[3:]
             else:
                 a = (a[0], f"RLS policy lets {who} read every row of `{ptable}`" if a[2] == "medium"
                      else f"RLS policy makes `{ptable}` readable by {who}") + a[2:]
@@ -678,6 +682,38 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 "`create view ... with (security_invoker = true) as ...`, or revoke the view from `anon`/`authenticated` if only the server reads it.",
                 evidence=f"views without security_invoker: {names}")
 
+    # PF025: server code that fetches or changes a row by an id from the request, with the RLS-bypassing key,
+    # and never mentions an owner. The classic "change the id in the request, get someone else's data".
+    for rel, t in contents.items():
+        low = rel.lower()
+        if is_example_file(rel) or not low.endswith((".ts", ".tsx", ".js", ".mjs")):
+            continue
+        serverish = ("supabase/functions/" in low or "/api/" in "/" + low or low.startswith(("server/", "src/server/"))
+                     or re.search(r"(^|/)(route|actions?)\.(ts|js)$", low) or re.search(r"^\s*[\"']use server[\"']", t, re.M))
+        if not serverish or re.search(r"webhook|cron|seed|migrat|script", low):
+            continue
+        if not re.search(r"SERVICE_ROLE|service_role|serviceRole|supabaseAdmin|adminClient|createAdminClient|\badmin\s*\.\s*from\(|/admin(\.ts)?[\"']", t):
+            continue
+        if not re.search(r"req(uest)?\.json\(\)|\.body\b|searchParams|params\b|req\.query|formData\(\)", t):
+            continue
+        if OWNER_CHECK.search(t) or re.search(r"constructEvent|signature|CRON_SECRET|x-[a-z-]*secret", t, re.I):
+            continue
+        # Only where a visitor must sign in: an endpoint with no sign-in at all is public by design or another rule's job.
+        if not re.search(r"getUser\(|getSession\(|getServerSession|currentUser|getClaims|\bauth\(\)", t):
+            continue
+        # An admin-only route may look rows up by id; so may code that also queries as the caller.
+        if "/admin/" in "/" + low or re.search(r"(?:get|require|assert|is|check|verify)_?Admin|adminOnly|userClient|\bguard\(", t):
+            continue
+        m = re.search(r"\.from\(\s*[\"'`]([A-Za-z0-9_]+)[\"'`]\s*\)[^;]{0,300}?\.(?:eq|in)\(\s*[\"'`]id[\"'`]\s*,\s*[A-Za-z_$]", t, re.S)
+        if not m:
+            continue
+        add("PF025", f"`{m.group(1)}` row fetched by an id from the request, with no owner check", "high", "needs_validation",
+            rel, line_of(t, m.start()),
+            "This code uses the service role key, which skips Row Level Security, and looks a row up by an id the caller sends. "
+            "Nothing in the file compares the row to the signed-in user, so changing the id may return or change someone else's row.",
+            "Add the owner to the query, e.g. `.eq(\"user_id\", user.id)`, or query with the caller's own token so RLS applies.",
+            evidence=f"{m.group(1)}: lookup by request id, no user/owner filter in this file")
+
     # PF024: Supabase edge function that anyone can call
     for cfg in [r for r in contents if r.endswith("supabase/config.toml") and not is_example_file(r)]:
         section = ""
@@ -694,6 +730,8 @@ def scan(root: str) -> tuple[list[Finding], dict]:
             src = re.sub(r"[^\n]*Access-Control-Allow-Headers[^\n]*", "", src)  # a CORS header list is not a check
             if not src or EDGE_GUARD.search(src):
                 continue
+            if any(f.rule == "PF007" and f.file.startswith(base_dir) for f in findings):
+                continue  # already reported as an unverified payment webhook
             add("PF024", f"Edge function `{fn}` can be called by anyone", "high", "needs_validation", cfg, i,
                 "`verify_jwt = false` removes Supabase's sign-in check, and nothing in the function checks a user, a signature or a shared secret. Anyone who knows the URL can run it.",
                 "Check the caller inside the function (`supabase.auth.getUser`, a webhook signature, or a secret header for cron jobs), or turn `verify_jwt` back on.",
@@ -813,6 +851,47 @@ def load_ignore(root: str) -> set[str]:
     return out
 
 
+def render(findings, verdict, stack, comparing=False) -> str:
+    """The report a person reads: what to fix first, what to look at, what is probably fine, and what to do next."""
+    import textwrap
+    icon = {"NO-GO": "🛑", "CHECK": "🟡", "GO": "✅"}[verdict]
+    out = [f"{icon} guardmeerkat {VERSION}: {verdict}   (stack: {', '.join(stack) or 'unknown'})"]
+    fix_now = [f for f in findings if f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2]
+    look = [f for f in findings if f not in fix_now and SEV_ORDER[f.severity] >= 1]
+    notes = [f for f in findings if SEV_ORDER[f.severity] == 0]
+
+    def wrap(label, text):
+        return textwrap.fill(text, 100, initial_indent=f"     {label} ", subsequent_indent=" " * (6 + len(label)))
+
+    def block(title, items, start):
+        out.append(f"\n{title} ({len(items)})")
+        for n, f in enumerate(items, start):
+            loc = f"{f.file}:{f.line}" if f.line else f.file
+            out.append(f" {n:>2}. {f.title}")
+            out.append(f"     {loc}   [{f.severity} · {f.rule} · #{f.fingerprint}]")
+            if f.evidence:
+                out.append(f"     > {f.evidence[:140]}")
+            if f.why:
+                out.append(wrap("Why:", f.why))
+            out.append(wrap("Fix:", f.fix))
+
+    if fix_now:
+        block("Fix before launch", fix_now, 1)
+    if look:
+        block("Look at these first: likely problems that need a person or your agent to confirm", look, len(fix_now) + 1)
+    if notes:
+        out.append(f"\nProbably fine, listed so you can say so on purpose ({len(notes)})")
+        for f in notes:
+            out.append(f"   · {f.title}   {f.file}:{f.line}")
+    if not findings:
+        out.append("\nNothing found by the scanner. It reads code and config only: logic bugs (one user reading another's data)\n"
+                   "and your live app are not covered. Ask your agent for the full check, or run liveprobe.py on your own URL.")
+    elif not comparing:
+        out.append("\nNext: ask your agent to \"fix these and prove it\", or save this run with `--json before.json`, fix, and rerun\n"
+                   "with `--baseline before.json` to see what is fixed, what is left and what is new.")
+    return "\n".join(out)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pre-launch security scan for AI-built apps")
     ap.add_argument("path", nargs="?", default=".")
@@ -861,12 +940,7 @@ def main(argv=None) -> int:
         with open(a.sarif_out, "w", encoding="utf-8") as fh:
             json.dump(to_sarif(findings), fh, indent=2)
     if not a.quiet:
-        icon = {"NO-GO": "🛑", "CHECK": "🟡", "GO": "✅"}[verdict]
-        print(f"{icon} guardmeerkat {VERSION}: {verdict}  ({len(findings)} findings; stack: {', '.join(report['stack']) or 'unknown'})")
-        for f in findings:
-            tag = "" if f.confidence == "confirmed" else " (verify)"
-            loc = f"{f.file}:{f.line}" if f.line else f.file
-            print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {loc}  {f.evidence}\n             fix: {f.fix}  #{f.fingerprint}")
+        print(render(findings, verdict, report["stack"], bool(compare)))
     if compare and not a.quiet:
         print(f"\nBefore: {compare['before_verdict']}  ->  After: {verdict}")
         print(f"  fixed {len(compare['fixed'])}, remaining {len(compare['remaining'])}, new {len(compare['new'])}")

@@ -10,6 +10,13 @@ A security lookout for AI-built apps and the skills you give your agent. One que
 <a href="#how-it-stays-honest">How it stays honest</a>
 </p>
 
+<p align="center">
+<a href="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml"><img src="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/KooEric/guardmeerkat/releases"><img src="https://img.shields.io/github/v/release/KooEric/guardmeerkat" alt="release"></a>
+<img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="zero dependencies">
+<a href="LICENSE"><img src="https://img.shields.io/github/license/KooEric/guardmeerkat" alt="license"></a>
+</p>
+
 ---
 
 You built an app with Claude Code, Cursor, Lovable, Bolt or v0. It works. Before you post the link,
@@ -42,6 +49,25 @@ Fix before launch (4)
 Checked and fine: Firebase rules, CORS, SQL queries. Rejected 2 leads (test fixtures).
 Not checked: live infrastructure, dependencies.
 ```
+
+## Try it in ten seconds
+
+No install, no account, nothing sent anywhere. In your project folder:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
+```
+
+<p align="center"><img src="assets/report.png" width="760" alt="Real guardmeerkat output on the demo app: NO-GO, eight things to fix before launch, each with the file, why it matters and the fix"></p>
+
+That is the real output on [`examples/tablemate`](examples/tablemate), a demo app with planted holes
+and a published [answer key](examples/tablemate/ANSWERS.md). Every finding names the file and line,
+says what an attacker can do, and gives the fix. Likely problems that need a second look are listed
+apart from the ones that are certain, and things that are probably fine are one line each.
+
+**Why trust it:** it was tuned on 400 randomly drawn public Supabase projects with every NO-GO read
+by hand ([numbers and limits](#tested-on-real-repositories)), and it is scored against an app whose
+holes are known in advance.
 
 ## Install
 
@@ -82,6 +108,7 @@ The mistakes that actually get AI-built apps breached in their first week:
 | 🌐 | Secrets behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, which are public by definition | PF002 |
 | 🗄️ | Supabase tables without Row Level Security, and policies that say `using (true)` | PF004, PF005 |
 | 🪣 | Supabase views that skip RLS, public storage buckets holding private files, edge functions anyone can call | PF022–PF024 |
+| 🪪 | Server code that fetches a row by an id from the request with the service role key and never checks the owner | PF025 |
 | 🔥 | Firebase rules left open or in test mode | PF006 |
 | 💳 | Stripe webhooks that never verify the signature | PF007 |
 | 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
@@ -127,7 +154,7 @@ One reviewer, code reading only. The method, the numbers and the limits are in
 
 ## Try it on an app with a known answer
 
-[`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). The code scan finds 12 of the 13 and raises none of the look-alikes above a low note; the one it misses is a logic bug (a missing ownership check). The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix.
+[`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). Version 0.3.0 found 12 of the 13 and raised none of the look-alikes above a low note; the miss, a missing ownership check, led to rule PF025. The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix.
 
 ## Fix it, then prove it
 

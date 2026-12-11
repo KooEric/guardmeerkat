@@ -362,7 +362,7 @@ class DeepAnalysisTests(unittest.TestCase):
             self.assertNotIn("`hook`", titles)
             self.assertNotIn("PF009", [g[0] for g in got])
             sel = {t: sev for r, sev, c, t in got if r == "PF005"}
-            self.assertEqual(sel, {"RLS policy lets anyone read every row of `profiles`, including email": "medium",
+            self.assertEqual(sel, {"RLS policy lets anyone read every row of `profiles`, including email": "high",
                                    "RLS policy makes `faq` readable by anyone": "low"}, sel)
             blob = json.dumps(rep)
             self.assertNotIn(key, blob)  # the secret itself is never printed
@@ -487,7 +487,8 @@ class AnswerKeyAppTests(unittest.TestCase):
                 ("PF002", "src/lib/ai.ts"), ("PF008", "src/lib/ai.ts"),  # V7
                 ("PF001", "supabase/functions/_shared/sms.ts"),          # V8
                 ("PF003", ".env"), ("PF014", "server/session.ts"),       # V9, V10
-                ("PF007", "supabase/functions/stripe-webhook/index.ts"), ("PF024", "supabase/config.toml"),  # V11
+                ("PF007", "supabase/functions/stripe-webhook/index.ts"),   # V11
+                ("PF025", "supabase/functions/get-invoice/index.ts"),      # V12
             ]), json.dumps(rep["findings"], indent=1))
             # the look-alikes: nothing above a low note, and only D1 and D2 are mentioned at all
             self.assertEqual(len([f for f in rep["findings"] if f["severity"] == "low"]), 2)

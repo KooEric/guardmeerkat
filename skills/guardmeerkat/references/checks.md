@@ -26,6 +26,7 @@
 | PF022 | Public storage bucket with a private-sounding name | Users upload personal files there and the app serves them by plain public URL | The files are meant for everyone (marketing media, published attachments) |
 | PF023 | View without `security_invoker` | The view exposes columns or rows that the base tables' policies hide, and `anon`/`authenticated` can select from it | The view is the intended public projection (e.g. names without emails), or only the server reads it |
 | PF024 | Edge function with `verify_jwt = false` and no check | The function does anything costly or privileged (service role, LLM, email, payments) | A check exists in a shared module the function calls (cite it) |
+| PF025 | Row looked up by a request id with the service role key, no owner check in the file | Any signed-in user may call it and the row belongs to one user (invoice, order, document, message) | Everyone who can sign in is staff/admin, or the owner is checked in a helper the file calls (cite it) |
 
 ## Manual checks
 

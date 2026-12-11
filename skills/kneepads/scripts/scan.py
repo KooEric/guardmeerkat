@@ -222,6 +222,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         ex = is_example_file(rel)
         client = is_client_file(rel, t, project)
         low = rel.lower()
+        is_doc = low.endswith((".md", ".mdx"))
 
         # PF001: hardcoded secrets
         if not ex:
@@ -243,8 +244,11 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                         "The service_role key bypasses every Row Level Security policy: full read/write of your database.",
                         "Rotate it in Supabase > Settings > API (JWT secret), use it only in server code via env vars.")
 
+        if is_doc:
+            continue  # docs are only checked for real secrets
+
         # PF002: secret behind a public env prefix
-        for m in PUBLIC_SECRET_NAME.finditer(t):
+        for m in ([] if low.endswith((".py", ".rb", ".go", ".php")) else PUBLIC_SECRET_NAME.finditer(t)):
             name = m.group(1)
             if PUBLIC_OK.search(name) or not PUBLIC_NEEDS.search(name) or ex:
                 continue

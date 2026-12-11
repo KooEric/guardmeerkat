@@ -174,7 +174,8 @@ def scan_paths(paths: list[str]) -> tuple[list[Finding], int]:
 
     def add(rule, title, sev, conf, path, ln, ev, why, fix):
         ev = redact(ev)
-        fp = hashlib.sha1(f"{rule}|{os.path.basename(path)}|{re.sub(r'[ \t]+', ' ', ev)}".encode()).hexdigest()[:12]
+        norm = re.sub(r"[ \t]+", " ", ev)
+        fp = hashlib.sha1(f"{rule}|{os.path.basename(path)}|{norm}".encode()).hexdigest()[:12]
         findings.append(Finding(rule, title, sev, conf, path, ln, ev, why, fix, fp))
 
     for root in paths:

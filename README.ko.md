@@ -96,6 +96,10 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 설정 예시는 [영문 README](README.md#keep-watch-after-launch)에 있습니다.
 
+## 정답이 있는 앱으로 직접 확인하기
+
+[`examples/tablemate`](examples/tablemate)는 구멍 13개와 안전한 닮은꼴 10개를 일부러 심어 둔 작은 식당 예약 앱이고, [정답지](examples/tablemate/ANSWERS.md)가 함께 있습니다. 코드 스캔은 13개 중 12개를 찾고 닮은꼴은 하나도 낮은 참고 수준 위로 올리지 않습니다. 놓친 하나는 소유자 확인이 빠진 로직 버그입니다. 데이터베이스 구멍은 실제 PostgreSQL과 PostgREST에 공격자의 요청을 수정 전후로 보내서 확인했습니다.
+
 ## 고치고, 고쳐졌는지 증명합니다
 
 발견한 문제를 고쳐 달라고 하면 첫 보고서를 저장하고, 수정한 뒤 그 보고서를 기준으로 다시 스캔합니다. "고쳤습니다"라는 말 대신 실제로 무엇이 바뀌었는지 보여 줍니다.

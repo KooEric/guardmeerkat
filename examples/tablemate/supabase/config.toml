@@ -1,0 +1,16 @@
+project_id = "tablemate"
+
+[auth]
+enable_signup = true
+
+[functions.send-reminders]
+verify_jwt = false
+
+[functions.cron-cleanup]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.get-invoice]
+verify_jwt = true

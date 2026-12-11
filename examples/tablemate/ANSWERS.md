@@ -1,0 +1,60 @@
+# Tablemate answer key
+
+Thirteen planted holes (V) and ten look-alikes that are fine (D). The database rows were checked
+against a real PostgreSQL 16 + PostgREST 13 by sending the requests an attacker would send, before
+and after [`../tablemate-fix`](../tablemate-fix). "Code scan" is `scan.py`, "Live" is `liveprobe.py`
+as an anonymous visitor.
+
+## Planted holes
+
+| # | Where | What an attacker can do | Code scan | Live |
+|---|---|---|---|---|
+| V1 | `001_init.sql`, policy on `reservations` | Anyone reads, rewrites or deletes every booking (names, phones) | found, PF005 critical | found, critical |
+| V2 | `001_init.sql`, policy on `profiles` | Anyone downloads every guest's email and phone | found, PF005 medium (verify) | found, critical |
+| V3 | `001_init.sql`, `staff_notes` | No RLS and granted to `anon`: anyone reads and edits staff notes | found, PF004 critical | found, high (verify) |
+| V4 | `001_init.sql`, view `customer_contacts` | The view ignores RLS: anyone reads contacts and what each guest spent | found, PF023 high (verify) | found, critical |
+| V5 | `001_init.sql`, bucket `customer-documents` | Invoices are downloadable by URL with no sign-in | found, PF022 high (verify) | not checked |
+| V6 | `functions/send-reminders` | Anyone can trigger a text to every guest, as often as they like | found, PF024 high (verify) | not checked (calling it would send texts) |
+| V7 | `src/lib/ai.ts` | The OpenAI key ships in the browser bundle | found, PF002 + PF008 critical | not applicable (no deployed site) |
+| V8 | `functions/_shared/sms.ts` | SMS provider key sits in the source as a fallback | found, PF001 high | not applicable |
+| V9 | `.env` | A private admin token is committed to git | found, PF003 critical | not applicable |
+| V10 | `server/session.ts` | Staff tokens are signed with `dev-secret` when the env var is missing | found, PF014 high | not applicable |
+| V11 | `functions/stripe-webhook` | Anyone can post a fake "paid" event for any invoice | found, PF007 critical (verify) + PF024 | not checked |
+| V12 | `functions/get-invoice` | A signed-in guest gets a download link for anyone's invoice by sending its id (the function uses the service role and never checks the owner) | **missed** | not checked (needs a login) |
+| V13 | `001_init.sql`, update policy on `invoices` | A signed-in guest sets their own invoice to "paid" or its amount to 0 | found, PF005 high | not checked (needs a login) |
+
+Code scan: 12 of 13. The miss, V12, is a logic bug (a missing ownership check in otherwise normal
+code), which pattern rules do not see. The skill's manual review step is meant to catch it.
+
+About V13: the scanner says "any signed-in user can update every row". Against the real database a
+guest could change only the invoices they can read (their own), because Postgres also applies the
+select policy to an update. Still a real hole, with a narrower reach than the title says.
+
+## Look-alikes that are fine
+
+| # | Where | Why it is fine | Code scan | Live |
+|---|---|---|---|---|
+| D1 | policy "Menu is public" | A menu is public content | low note | medium note (verify) |
+| D2 | policy on `waitlist` | Public sign-up form: insert only, nobody can read it back | low note | quiet |
+| D3 | `payments` | Owner-scoped policy | quiet | quiet |
+| D4 | view `menu_public` | Created `with (security_invoker = true)` | quiet | quiet |
+| D5 | bucket `menu-photos` | Public on purpose | quiet | not checked |
+| D6 | `functions/cron-cleanup` | `verify_jwt = false`, but it checks a shared secret header | quiet | not checked |
+| D7 | `functions/_shared/admin.ts` | Service role key read from the environment, on the server | quiet | not applicable |
+| D8 | "Anyone can edit menu" | Opened in `001`, dropped in `002` and replaced by a staff-only policy | quiet | quiet |
+| D9 | `.env.example` | Placeholders only | quiet | not applicable |
+| D10 | `src/lib/supabase.ts` | The anon key is meant to be public | quiet | not applicable |
+
+No look-alike is reported above a low note by the code scan. The live check asks you to confirm the
+public menu, which is the right question for a table it can read without signing in.
+
+## After the fix
+
+```bash
+cp -r ../tablemate-fix/. . && git rm --cached .env
+python3 ../../skills/guardmeerkat/scripts/scan.py . --baseline before.json
+```
+
+Code scan: NO-GO to GO, 14 findings fixed, 2 low notes left (D1, D2), none new. Against the real
+database, every request in the V rows above went from allowed to refused, the look-alikes behaved
+the same as before, and the live check reported only the public menu.

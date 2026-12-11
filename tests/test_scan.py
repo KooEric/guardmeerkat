@@ -465,5 +465,45 @@ class SkillScanTests(unittest.TestCase):
                 self.assertEqual(json.load(fh)["findings"], [])
 
 
+class AnswerKeyAppTests(unittest.TestCase):
+    """examples/tablemate has 13 planted holes and 10 look-alikes; examples/tablemate/ANSWERS.md is the key."""
+
+    def test_tablemate_matches_its_answer_key_before_and_after_the_fix(self):
+        import shutil
+        ex = os.path.join(HERE, "..", "examples")
+        with tempfile.TemporaryDirectory() as d:
+            app = os.path.join(d, "app")
+            shutil.copytree(os.path.join(ex, "tablemate"), app)
+            subprocess.run(["git", "init", "-q"], cwd=app, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=app, check=True)
+            code, rep = run(app)
+            self.assertEqual(rep["verdict"], "NO-GO")
+            got = sorted((f["rule"], f["file"]) for f in rep["findings"] if f["severity"] != "low")
+            mig = "supabase/migrations/001_init.sql"
+            self.assertEqual(got, sorted([
+                ("PF005", mig), ("PF005", mig), ("PF005", mig),          # V1, V2, V13
+                ("PF004", mig), ("PF023", mig), ("PF022", mig),          # V3, V4, V5
+                ("PF024", "supabase/config.toml"),                       # V6
+                ("PF002", "src/lib/ai.ts"), ("PF008", "src/lib/ai.ts"),  # V7
+                ("PF001", "supabase/functions/_shared/sms.ts"),          # V8
+                ("PF003", ".env"), ("PF014", "server/session.ts"),       # V9, V10
+                ("PF007", "supabase/functions/stripe-webhook/index.ts"), ("PF024", "supabase/config.toml"),  # V11
+            ]), json.dumps(rep["findings"], indent=1))
+            # the look-alikes: nothing above a low note, and only D1 and D2 are mentioned at all
+            self.assertEqual(len([f for f in rep["findings"] if f["severity"] == "low"]), 2)
+
+            before = os.path.join(d, "before.json")
+            shutil.copy(os.path.join(d, "report.json"), before)
+            shutil.copytree(os.path.join(ex, "tablemate-fix"), app, dirs_exist_ok=True)
+            subprocess.run(["git", "rm", "-q", "--cached", ".env"], cwd=app, check=True)
+            out = os.path.join(d, "after.json")
+            subprocess.run([sys.executable, "-I", SCAN, app, "--json", out, "--baseline", before, "--quiet"])
+            with open(out) as fh:
+                after = json.load(fh)
+            self.assertEqual(after["verdict"], "GO", json.dumps(after["findings"], indent=1))
+            self.assertEqual(after["compare"]["new"], [])
+            self.assertEqual(len(after["compare"]["fixed"]), 14)
+
+
 if __name__ == "__main__":
     unittest.main()

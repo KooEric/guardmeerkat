@@ -64,6 +64,8 @@ FB_DB_RE = re.compile(r"https://[a-z0-9\-]+(?:-default-rtdb)?(?:\.[a-z0-9\-]+)?\
 FB_BUCKET_RE = re.compile(r"[\"']([a-z0-9\-]+\.(?:appspot\.com|firebasestorage\.app))[\"']")
 SCRIPT_RE = re.compile(r"<script[^>]+src=[\"']([^\"']+)[\"']", re.I)
 PRELOAD_RE = re.compile(r"<link[^>]+href=[\"']([^\"']+\.m?js(?:\?[^\"']*)?)[\"']", re.I)
+PRIVATE_TABLE = re.compile(r"(?i)staff|internal|admin|private|secret|note|message|chat|invoice|payment|payout|order|audit|"
+                           r"log|session|token|credential|customer|patient|employee|salary|ticket")
 SENSITIVE_COL = re.compile(r"(?i)e[-_]?mail|phone|mobile|passw|token|secret|address|birth|ssn|card|iban|salary|api[-_]?key|stripe|"
                            r"full[-_]?name|first[-_]?name|last[-_]?name|ip[-_]?addr|lat|lng|location")
 
@@ -226,6 +228,11 @@ class Probe:
                          "confirmed", f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
                          "An anonymous visitor with the key from your page source can download these rows right now.",
                          f"If RLS is off: `alter table public.{tbl} enable row level security;` and add owner-scoped policies. If it is on, a policy with `using (true)` is letting everyone in: replace it.")
+            elif PRIVATE_TABLE.search(tbl):
+                self.add("LP002", f"Anyone can read table `{tbl}` ({total} rows), and its name does not sound public", "high",
+                         "needs_validation", f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
+                         "An anonymous visitor with the key from your page source can download these rows right now.",
+                         f"If RLS is off: `alter table public.{tbl} enable row level security;` and add policies for the people who should see it.")
             else:
                 self.add("LP002", f"Anyone can read table `{tbl}` ({total} rows)", "medium", "needs_validation",
                          f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",

@@ -125,6 +125,10 @@ PF022–PF024), and showed which "verify" leads were noise: one rule was 0 for 1
 One reviewer, code reading only. The method, the numbers and the limits are in
 [`benchmark/NOTES.md`](benchmark/NOTES.md).
 
+## Try it on an app with a known answer
+
+[`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). The code scan finds 12 of the 13 and raises none of the look-alikes above a low note; the one it misses is a logic bug (a missing ownership check). The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix.
+
 ## Fix it, then prove it
 
 Ask the agent to fix what it found. It saves the first report, applies the fixes, and scans again

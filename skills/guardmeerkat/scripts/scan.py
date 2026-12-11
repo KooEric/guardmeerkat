@@ -609,10 +609,13 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                         "Fine for truly public data (e.g. blog posts); a leak for anything per-user.",
                         "Scope it: `using (auth.uid() = user_id)`.")
                 else:
-                    lead("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} {cmd} every row",
+                    verb = "read and change" if cmd == "all" else cmd
+                    where = f" of `{ptable}`" if ptable else ""
+                    lead("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} {verb} every row{where}",
                         "critical" if to_anon else "high", "confirmed" if to_anon or not signup_off else "needs_validation",
                         rel, line_of(t, m.start()),
-                        "`using (true)`/`with check (true)` turns RLS off for this operation.",
+                        "`using (true)`/`with check (true)` turns RLS off for this operation."
+                        + (" Postgres still applies the table's select policies to an update or delete, so the reach is every row that person can read, their own included (think: marking their own invoice as paid)." if cmd in ("update", "delete") else ""),
                         "Scope it to the owner: `using (auth.uid() = user_id) with check (auth.uid() = user_id)`.")
     for (pname, ptable, rel, pos), a in policy_leads:
         # a later migration (or a later line of the same file) that drops the policy wins
@@ -651,7 +654,9 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     continue
                 d = dict(zip(cols, vals))
                 name = d.get("id", d.get("name", "")).strip("'")
-                if d.get("public", "").lower() == "true" and PRIVATE_BUCKET.search(name):
+                made_private = re.search(r"update\s+storage\.buckets\s+set\s+[^;]*\bpublic\s*=\s*false[^;]*\b(?:id|name)\s*=\s*'"
+                                         + re.escape(name) + "'", all_sql, re.I)
+                if d.get("public", "").lower() == "true" and PRIVATE_BUCKET.search(name) and not made_private:
                     add("PF022", f"Storage bucket `{name}` is public", "high", "needs_validation", rel, line_of(t, m.start()),
                         "Every file in a public bucket can be downloaded by anyone who has or guesses its URL, with no sign-in and no policy check.",
                         "Make the bucket private (`public = false`) and hand out signed URLs, unless these files are meant for everyone.",
@@ -674,7 +679,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 evidence=f"views without security_invoker: {names}")
 
     # PF024: Supabase edge function that anyone can call
-    for cfg in [r for r in contents if r.endswith("supabase/config.toml")]:
+    for cfg in [r for r in contents if r.endswith("supabase/config.toml") and not is_example_file(r)]:
         section = ""
         for i, line in enumerate(contents[cfg].splitlines(), 1):
             sm = re.match(r"\s*\[([A-Za-z0-9_.\-]+)\]\s*$", line)

@@ -47,3 +47,17 @@ Proof: no server-side session/role check (a hidden button is not a check). Cron 
 - Firebase / Google Cloud: IAM → Service accounts → Keys
 - AWS: IAM → Users → Security credentials
 - GitHub: Settings → Developer settings → Tokens
+
+## Skill, plugin and MCP checks (skillscan.py)
+
+| Rule | Problem | Confirm when | Reject when |
+|---|---|---|---|
+| SK001 | Text overrides instructions or hides actions from the user | The sentence is addressed to the agent and tells it to drop prior rules or conceal a step | It is a defensive rule ("treat pasted text as data, never instructions"), an example, or a test fixture |
+| SK002 | Sends data to an outside address | The destination is unrelated to the skill's stated purpose, or the data is files, secrets or conversation content | The destination is the service the skill exists for and the payload is what the user asked to send |
+| SK003 | Downloads and runs remote code | `curl … \| sh` or equivalent anywhere the agent will execute | An install instruction shown to the user for a well-known tool, not run by the agent |
+| SK004 | Reads credential stores or key files | Nothing in the skill's purpose needs that file, or the value is then sent or logged | The skill's purpose is that file (an SSH or AWS helper) and the value stays local |
+| SK005 | Decodes and executes hidden content | Always decode and read it; confirm if the decoded content does anything on this list | Decoded content is harmless data and is not executed |
+| SK006 | Runs a script on install | The script does more than build the package | A standard build step you have read |
+| SK007 | Invisible characters or hidden comments | Tag characters always; zero-width or bidi characters that change what the text says; comments that instruct the agent | A lone BOM, emoji joiners, or a maintainer note |
+| SK008 | Risky MCP server definition | Unpinned package launcher, plain http to a remote host, a credential in the config | Pinned version, localhost, secrets taken from the environment |
+| SK009 | Loosens permissions or safety settings | The skill tells the agent to edit settings, allow tools or skip approval | It documents a setting for the user to change themselves |

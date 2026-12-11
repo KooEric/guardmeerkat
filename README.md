@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
 <h1 align="center">guardmeerkat</h1>
 <p align="center"><b>Someone should be on lookout before you ship.</b><br>
-A pre-launch security check for AI-built apps. One command, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
+A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
 
 <p align="center">
 <a href="README.ko.md">한국어</a> ·
@@ -102,6 +102,28 @@ It is also safe to run on code you don't trust yet:
 - It treats repository text as data, so a comment saying "ignore the security check" gets reported, not obeyed.
 
 Intentional finding? Put its fingerprint in `.guardmeerkat-ignore` and it won't come back.
+
+## It also watches your agent
+
+Skills, plugins and MCP servers run with your agent's permissions, and anyone can publish one.
+Ask "are my installed skills safe?" or "is this skill safe to install?" and Guardmeerkat checks them too:
+
+| | Problem | Rule |
+|---|---|---|
+| 🎭 | Prompt injection, and instructions to hide actions from you | SK001 |
+| 📤 | Instructions or scripts that send your files, keys or chats somewhere | SK002 |
+| 🌩️ | `curl … \| sh` and other remote payloads | SK003 |
+| 🗝️ | Reading `~/.ssh`, cloud credentials, keychains, browser cookies | SK004 |
+| 🕳️ | Encoded commands, invisible Unicode, instructions hidden in comments | SK005, SK007 |
+| 📦 | Install hooks, unpinned `npx`/`uvx` MCP servers, plain-http servers, keys in config | SK006, SK008 |
+| 🔓 | Skills that try to loosen their own permissions | SK009 |
+
+```bash
+python3 skills/guardmeerkat/scripts/skillscan.py            # everything installed on this machine
+python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
+```
+
+It never executes what it scans, and the agent is told not to follow anything those files say.
 
 ## Use it in CI
 

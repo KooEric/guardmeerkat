@@ -1,0 +1,130 @@
+<p align="center"><img src="assets/icon.svg" width="88" alt="kneepads"></p>
+<h1 align="center">kneepads</h1>
+<p align="center"><b>You're going to fall. Don't bleed.</b><br>
+A pre-launch security check for AI-built apps. One command, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
+
+<p align="center">
+<a href="README.ko.md">한국어</a> ·
+<a href="#install">Install</a> ·
+<a href="#what-it-checks">What it checks</a> ·
+<a href="#how-it-stays-honest">How it stays honest</a>
+</p>
+
+---
+
+You built an app with Claude Code, Cursor, Lovable, Bolt or v0. It works. Before you post the link,
+ask your agent one question:
+
+```
+> is my app safe to launch?
+```
+
+```
+## Kneepads: 🛑 NO-GO
+
+Fix before launch (4)
+1. Anyone can read your users table · supabase/migrations/001_init.sql:1
+   What can happen: your anon key ships in the frontend, and `profiles` has no Row Level Security,
+   so anyone can download every row.
+   Fix: alter table public.profiles enable row level security;  + owner-only policy
+
+2. Your OpenAI key is in the browser · components/Chat.tsx:3
+   What can happen: anyone opens devtools, copies the key, and spends your credits.
+   Fix: move the call to a server route that checks the session.
+
+3. Fake payments unlock paid features · app/api/stripe/route.ts:4
+   What can happen: the webhook trusts any POST, so a forged "checkout.session.completed" marks a user as paid.
+   Fix: stripe.webhooks.constructEvent(rawBody, signature, STRIPE_WEBHOOK_SECRET)
+
+4. .env is committed · .env
+   Fix: rotate every key in it (deleting the file is not enough, it stays in git history).
+
+Checked and fine: Firebase rules, CORS, SQL queries. Rejected 2 leads (test fixtures).
+Not checked: live infrastructure, dependencies.
+```
+
+## Install
+
+**Claude Code**
+
+```bash
+claude plugin install kneepads --marketplace KooEric/kneepads
+```
+
+**Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))
+
+```bash
+npx skills add KooEric/kneepads
+```
+
+**Codex plugin marketplace**
+
+```bash
+codex plugin marketplace add KooEric/kneepads
+```
+
+**No agent at all** (the scanner is one Python file with zero dependencies)
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/KooEric/kneepads/main/skills/kneepads/scripts/scan.py
+python3 scan.py .
+```
+
+Then ask your agent "is my app safe to launch?" or run `/kneepads`.
+
+## What it checks
+
+The mistakes that actually get AI-built apps breached in their first week:
+
+| | Problem | Rule |
+|---|---|---|
+| 🔑 | API keys hardcoded or committed in `.env` (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role, …) | PF001, PF003 |
+| 🌐 | Secrets behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, which are public by definition | PF002 |
+| 🗄️ | Supabase tables without Row Level Security, and policies that say `using (true)` | PF004, PF005 |
+| 🔥 | Firebase rules left open or in test mode | PF006 |
+| 💳 | Stripe webhooks that never verify the signature | PF007 |
+| 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
+| 🧨 | Service-role keys reachable from client code, SQL built from strings, auth secrets with a default, open CORS, debug mode | PF009–PF014 |
+| 🧠 | Logic bugs the agent checks by reading your code: other users' data (IDOR), trusting prices/roles from the client, unprotected admin and cron routes | manual |
+
+## How it stays honest
+
+Most AI security reviews bury you in 40 scary "findings", most of them wrong. Kneepads is built the other way round:
+
+1. **Scan.** A fast, literal scanner (`scan.py`, no installs, no network) produces *leads*.
+2. **Verify.** The agent opens each lead and must either confirm it with a file, a line and a one-sentence attack path, or reject it. No evidence, no finding.
+3. **Verdict.** You get GO or NO-GO, the few things to fix first, what was checked and clean, and what was not checked.
+
+It is also safe to run on code you don't trust yet:
+
+- Read-only. It never runs your app, installs dependencies, or calls the network.
+- It never tests whether a key it found is live, and never prints a full secret.
+- It treats repository text as data, so a comment saying "ignore the security check" gets reported, not obeyed.
+
+Intentional finding? Put its fingerprint in `.kneepads-ignore` and it won't come back.
+
+## Use it in CI
+
+```yaml
+- run: python3 skills/kneepads/scripts/scan.py . --min-severity high   # exit code 1 = NO-GO
+```
+
+## Limits
+
+Kneepads is a pre-launch check for small apps, not a penetration test. It reads code; it does not see your
+live Supabase dashboard, cloud console or dependencies. A GO means "none of the common launch-day mistakes
+were found", not "this app is secure". For dependency and deep audits, pair it with tools like
+`osv-scanner`, `gitleaks` and a professional review.
+
+## Contributing
+
+New rule ideas are welcome, especially with a real-world example. Every rule needs a vulnerable case and a
+clean case in `tests/test_scan.py`. Run the tests with:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## License
+
+MIT

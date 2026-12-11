@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.DS_Store
+benchmark/work/
+benchmark/results.json

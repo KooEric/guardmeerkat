@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""kneepads scan: zero-dependency pre-launch security scanner for AI-built apps.
+
+Finds the mistakes that get vibe-coded apps breached on launch day:
+leaked keys, open Supabase/Firebase data, unverified payment webhooks,
+LLM keys in the browser and unauthenticated AI endpoints (billing abuse).
+
+It only reads files. It never runs the target app and never uses a key it finds.
+
+Usage:
+  python3 scan.py [PATH] [--json OUT.json] [--min-severity low|medium|high|critical]
+                  [--no-redact] [--quiet]
+
+Exit codes: 0 = GO, 1 = NO-GO (a confirmed high/critical finding), 2 = usage error.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, asdict, field
+
+VERSION = "0.1.0"
+
+SKIP_DIRS = {
+    ".git", "node_modules", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".output",
+    "vendor", "venv", ".venv", "env", "__pycache__", ".turbo", ".vercel", "coverage",
+    ".expo", "Pods", "target", ".cache", ".idea", ".vscode", "out",
+}
+TEXT_EXT = {
+    ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".astro",
+    ".py", ".rb", ".go", ".php", ".java", ".kt", ".swift", ".dart", ".rs",
+    ".sql", ".json", ".yml", ".yaml", ".toml", ".env", ".rules", ".html", ".sh",
+    ".tf", ".ini", ".cfg", ".conf", ".properties", ".xml", ".plist", ".md",
+}
+MAX_BYTES = 1_000_000
+SEV_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+@dataclass
+class Finding:
+    rule: str
+    title: str
+    severity: str           # low | medium | high | critical
+    confidence: str         # confirmed | needs_validation
+    file: str
+    line: int
+    evidence: str
+    why: str
+    fix: str
+    fingerprint: str = field(default="")
+
+
+# --------------------------------------------------------------------------- helpers
+
+def redact(s: str) -> str:
+    def _r(m: re.Match) -> str:
+        v = m.group(0)
+        return v[:6] + "…" + "*" * 6 if len(v) > 10 else "***"
+    return SECRET_ANY.sub(_r, s)
+
+
+def list_files(root: str) -> tuple[list[str], set[str] | None]:
+    """Return (files to scan, tracked set or None if not a git repo)."""
+    tracked: set[str] | None = None
+    try:
+        out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, timeout=60)
+        if out.returncode == 0:
+            tracked = {p for p in out.stdout.decode("utf-8", "replace").split("\0") if p}
+            out2 = subprocess.run(["git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard"],
+                                  capture_output=True, timeout=60)
+            files = [p for p in out2.stdout.decode("utf-8", "replace").split("\0") if p]
+            files = [f for f in files if not any(part in SKIP_DIRS for part in f.split("/"))]
+            return files, tracked
+    except (OSError, subprocess.SubprocessError):
+        pass
+    files = []
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        for fn in fns:
+            files.append(os.path.relpath(os.path.join(dp, fn), root).replace(os.sep, "/"))
+    return files, tracked
+
+
+def is_text_candidate(rel: str) -> bool:
+    base = os.path.basename(rel)
+    if base.startswith(".env") or base in {"firestore.rules", "storage.rules", "database.rules.json", "Dockerfile"}:
+        return True
+    return os.path.splitext(base)[1].lower() in TEXT_EXT
+
+
+def read(root: str, rel: str) -> str | None:
+    p = os.path.join(root, rel)
+    try:
+        if os.path.getsize(p) > MAX_BYTES:
+            return None
+        with open(p, "rb") as fh:
+            data = fh.read()
+        if b"\0" in data[:4096]:
+            return None
+        return data.decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def line_of(text: str, idx: int) -> int:
+    return text.count("\n", 0, idx) + 1
+
+
+def line_text(text: str, ln: int) -> str:
+    lines = text.splitlines()
+    return lines[ln - 1].strip()[:200] if 0 < ln <= len(lines) else ""
+
+
+def is_example_file(rel: str) -> bool:
+    b = os.path.basename(rel).lower()
+    return any(t in b for t in (".example", ".sample", ".template", ".dist", "example.", "sample.")) or \
+        any(seg in rel.lower().split("/") for seg in ("test", "tests", "__tests__", "fixtures", "docs", "examples", "spec"))
+
+
+def is_client_file(rel: str, text: str, project: dict) -> bool:
+    r = rel.lower()
+    if re.search(r"^\s*['\"]use client['\"]", text, re.M):
+        return True
+    if "/api/" in r or r.startswith("api/") or "server" in r or "/functions/" in r or "supabase/functions" in r:
+        return False
+    if r.endswith((".py", ".rb", ".go", ".php", ".sql", ".rules")):
+        return False
+    if project.get("vite") and (r.startswith("src/") or "/src/" in r):
+        return True
+    if project.get("expo") and r.endswith((".js", ".jsx", ".ts", ".tsx")):
+        return True
+    if re.search(r"(^|/)(components|hooks|public|static)/", r):
+        return True
+    return False
+
+
+# --------------------------------------------------------------------------- patterns
+
+SECRET_PATTERNS = [
+    ("Stripe live secret key", r"\b(?:sk|rk)_live_[0-9A-Za-z]{20,}"),
+    ("OpenAI API key", r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{32,}"),
+    ("Anthropic API key", r"\bsk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_\-]{40,}"),
+    ("AWS access key id", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    ("GitHub token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{60,}"),
+    ("Slack token", r"\bxox[abprs]-[A-Za-z0-9\-]{20,}"),
+    ("Google service account private key", r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----"),
+    ("Resend API key", r"\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}"),
+    ("Twilio auth/API key", r"\bSK[0-9a-f]{32}\b"),
+    ("SendGrid API key", r"\bSG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}\b"),
+]
+SECRET_RES = [(n, re.compile(p)) for n, p in SECRET_PATTERNS]
+SECRET_ANY = re.compile("|".join(p for _, p in SECRET_PATTERNS) + r"|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}")
+JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.([A-Za-z0-9_\-]{20,})\.[A-Za-z0-9_\-]{10,}")
+PLACEHOLDER = re.compile(r"x{6,}|your[_\-]?|example|placeholder|dummy|changeme|<.*?>|\.\.\.", re.I)
+
+PUBLIC_PREFIX = r"(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|REACT_APP_|PUBLIC_|NUXT_PUBLIC_|GATSBY_)"
+PUBLIC_SECRET_NAME = re.compile(
+    r"\b(" + PUBLIC_PREFIX + r"[A-Z0-9_]*(?:SECRET|SERVICE_ROLE|PRIVATE|OPENAI|ANTHROPIC|GEMINI|GROQ|MISTRAL|"
+    r"REPLICATE|ELEVENLABS|STRIPE_SK|STRIPE_SECRET|RESEND|SENDGRID|TWILIO_AUTH|DATABASE_URL|DB_PASSWORD|ADMIN)[A-Z0-9_]*)\b")
+PUBLIC_OK = re.compile(r"PUBLISHABLE|ANON|PUBLIC_KEY|SITE_KEY|MEASUREMENT|POSTHOG|SENTRY_DSN|MAPBOX", re.I)
+PUBLIC_NEEDS = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|SERVICE_ROLE|DATABASE_URL|PRIVATE")
+
+
+def b64json(seg: str) -> dict:
+    import base64
+    try:
+        pad = "=" * (-len(seg) % 4)
+        return json.loads(base64.urlsafe_b64decode(seg + pad))
+    except Exception:
+        return {}
+
+
+# --------------------------------------------------------------------------- rules
+
+def scan(root: str) -> tuple[list[Finding], dict]:
+    files, tracked = list_files(root)
+    findings: list[Finding] = []
+    contents: dict[str, str] = {}
+    for rel in files:
+        if is_text_candidate(rel):
+            t = read(root, rel)
+            if t is not None:
+                contents[rel] = t
+
+    pkg = contents.get("package.json", "")
+    project = {
+        "vite": "vite" in pkg or any(os.path.basename(f).startswith("vite.config") for f in contents),
+        "next": '"next"' in pkg,
+        "expo": '"expo"' in pkg,
+        "supabase": "supabase" in pkg or any(f.startswith("supabase/") for f in contents),
+        "firebase": "firebase" in pkg or any(f.endswith(".rules") for f in contents),
+        "stripe": "stripe" in pkg.lower(),
+        "llm": any(x in pkg for x in ('"openai"', '"@anthropic-ai/sdk"', '"ai"', '"@google/generative-ai"', '"groq-sdk"')),
+        "git": tracked is not None,
+    }
+
+    def add(rule, title, sev, conf, rel, ln, why, fix, evidence=None):
+        ev = redact(evidence if evidence is not None else line_text(contents.get(rel, ""), ln))
+        norm = re.sub(r"\s+", " ", ev)
+        fp = hashlib.sha1(f"{rule}|{rel}|{norm}".encode()).hexdigest()[:12]
+        findings.append(Finding(rule, title, sev, conf, rel, ln, ev, why, fix, fp))
+
+    # PF003: committed .env
+    for rel in (tracked if tracked is not None else contents.keys()):
+        b = os.path.basename(rel)
+        if re.fullmatch(r"\.env(\.[a-z]+)?", b) and not is_example_file(rel) and b not in (".env.example", ".env.sample"):
+            t = contents.get(rel, "")
+            has_value = re.search(r"^[A-Z0-9_]+\s*=\s*\S{8,}", t, re.M)
+            if tracked is not None and has_value:
+                add("PF003", "Environment file committed to git", "critical", "confirmed", rel, 1,
+                    "Anyone who can see the repo (or its history) gets every secret in this file.",
+                    "Rotate every key in it, `git rm --cached` the file, add `.env*` to .gitignore, and purge history (git filter-repo).",
+                    evidence=f"{rel} is tracked by git")
+
+    for rel, t in contents.items():
+        ex = is_example_file(rel)
+        client = is_client_file(rel, t, project)
+        low = rel.lower()
+
+        # PF001: hardcoded secrets
+        if not ex:
+            for name, rx in SECRET_RES:
+                for m in rx.finditer(t):
+                    if PLACEHOLDER.search(m.group(0)):
+                        continue
+                    ln = line_of(t, m.start())
+                    sev = "critical"
+                    add("PF001", f"Hardcoded {name}", sev, "confirmed", rel, ln,
+                        ("It ships to every visitor's browser." if client else "Anyone with repo or build access can use it.")
+                        + " Bots scrape public repos for keys within minutes.",
+                        "Revoke/rotate the key now, move it to a server-side env var, and read it only in server code.")
+            # Supabase service_role JWT anywhere outside server env
+            for m in JWT_RE.finditer(t):
+                claims = b64json(m.group(1))
+                if claims.get("role") == "service_role" and claims.get("iss") != "supabase-demo" and not os.path.basename(rel).startswith(".env"):
+                    add("PF001", "Hardcoded Supabase service_role key", "critical", "confirmed", rel, line_of(t, m.start()),
+                        "The service_role key bypasses every Row Level Security policy: full read/write of your database.",
+                        "Rotate it in Supabase > Settings > API (JWT secret), use it only in server code via env vars.")
+
+        # PF002: secret behind a public env prefix
+        for m in PUBLIC_SECRET_NAME.finditer(t):
+            name = m.group(1)
+            if PUBLIC_OK.search(name) or not PUBLIC_NEEDS.search(name) or ex:
+                continue
+            ln = line_of(t, m.start())
+            sev = "critical" if re.search(r"SERVICE_ROLE|SECRET|PRIVATE|OPENAI|ANTHROPIC|STRIPE", name) else "high"
+            add("PF002", f"Secret exposed through public env var {name}", sev, "confirmed", rel, ln,
+                "Variables with this prefix are inlined into the client bundle at build time: the value is public.",
+                f"Rename it without the public prefix and call the API from a server route instead.",
+                evidence=f"{name} ({rel})")
+
+        # PF008: LLM SDK in the browser
+        for m in re.finditer(r"dangerouslyAllowBrowser\s*:\s*true", t):
+            if ex:
+                continue
+            add("PF008", "LLM API key used directly in the browser", "critical", "confirmed", rel, line_of(t, m.start()),
+                "Your OpenAI/Anthropic key is readable in devtools; strangers can run up your bill.",
+                "Proxy the call through a server route that checks the user's session and rate-limits.")
+
+        # PF009: service role referenced from client code
+        if client and not ex:
+            for m in re.finditer(r"SUPABASE_SERVICE_ROLE[A-Z_]*|service_role", t):
+                add("PF009", "Supabase service_role referenced from client code", "critical", "needs_validation", rel,
+                    line_of(t, m.start()),
+                    "If this value reaches the browser it bypasses all RLS.",
+                    "Only create the admin client in server-only modules (`import 'server-only'`).")
+                break
+
+        # PF006: open Firebase rules
+        if low.endswith(("firestore.rules", "storage.rules")) or os.path.basename(low) in ("firestore.rules", "storage.rules"):
+            for m in re.finditer(r"allow\s+(?:read|write|read\s*,\s*write|write\s*,\s*read|get|list|create|update|delete)[^;]*?(?::\s*if\s+true\s*;|;)", t):
+                frag = m.group(0)
+                if ":" in frag and "true" not in frag:
+                    continue
+                add("PF006", "Firebase rule allows access to everyone", "critical", "confirmed", rel, line_of(t, m.start()),
+                    "Anyone with your (public) Firebase config can read or overwrite this data.",
+                    "Require auth and ownership, e.g. `allow read, write: if request.auth != null && request.auth.uid == userId;`")
+            for m in re.finditer(r"request\.time\s*<\s*timestamp\.date\(", t):
+                add("PF006", "Firebase rules still in test mode (time-limited open access)", "critical", "confirmed", rel,
+                    line_of(t, m.start()),
+                    "Test-mode rules let anyone read and write the whole database until the date passes.",
+                    "Replace with auth- and ownership-based rules before launch.")
+        if os.path.basename(low) == "database.rules.json":
+            for m in re.finditer(r"\"\.(read|write)\"\s*:\s*(true|\"true\")", t):
+                add("PF006", "Realtime Database rule open to everyone", "critical", "confirmed", rel, line_of(t, m.start()),
+                    "Anyone can read/write this path.", "Use `auth != null && auth.uid === $uid` style rules.")
+
+        # PF004/PF005: Supabase SQL
+        if low.endswith(".sql"):
+            pass  # handled below across all migrations together
+
+        # PF007: Stripe webhook without signature verification
+        if not ex and re.search(r"stripe", t, re.I) and re.search(r"webhook|checkout\.session\.completed|invoice\.paid|customer\.subscription", t, re.I) \
+                and re.search(r"(checkout\.session\.completed|payment_intent\.succeeded|invoice\.paid|customer\.subscription\.\w+)", t) \
+                and not re.search(r"constructEvent(Async)?|construct_event|verifyHeader|Webhook\.construct|ConstructEvent|stripe-signature|Stripe-Signature|STRIPE_WEBHOOK_SECRET", t):
+            m = re.search(r"(checkout\.session\.completed|payment_intent\.succeeded|invoice\.paid|customer\.subscription\.\w+)", t)
+            add("PF007", "Stripe webhook handled without signature verification", "critical", "needs_validation", rel,
+                line_of(t, m.start()),
+                "Anyone can POST a fake 'payment succeeded' event and unlock paid features for free.",
+                "Verify with `stripe.webhooks.constructEvent(rawBody, req.headers['stripe-signature'], STRIPE_WEBHOOK_SECRET)`.")
+
+        # PF011: SQL built from strings
+        if not ex and not low.endswith((".md", ".json")):
+            for m in re.finditer(r"(\$queryRawUnsafe|\$executeRawUnsafe|sql\.raw|\.raw)\s*\(\s*`[^`]*\$\{|"
+                                 r"\.(?:query|execute)\s*\(\s*`[^`]*\$\{|"
+                                 r"\.(?:execute|executescript)\s*\(\s*f[\"'][^\"']*\{|"
+                                 r"\.(?:execute)\s*\(\s*[\"'][^\"']*[\"']\s*(?:%|\+)\s*\w", t):
+                add("PF011", "SQL query built with string interpolation", "high", "needs_validation", rel, line_of(t, m.start()),
+                    "If any interpolated value comes from the user, this is SQL injection.",
+                    "Use parameters: `db.query('... where id = $1', [id])` / Prisma tagged `$queryRaw`.")
+
+        # PF012: debug on
+        if not ex and low.endswith(".py"):
+            for m in re.finditer(r"^\s*DEBUG\s*=\s*True\b|app\.run\([^)]*debug\s*=\s*True", t, re.M):
+                add("PF012", "Debug mode enabled", "medium", "needs_validation", rel, line_of(t, m.start()),
+                    "Debug pages leak source, settings and sometimes give a remote shell (Werkzeug console).",
+                    "Read DEBUG from env and default it to False.")
+
+        # PF014: weak JWT secret fallback
+        if not ex:
+            for m in re.finditer(r"(?<![A-Z_])(?:JWT_SECRET|SESSION_SECRET|AUTH_SECRET|NEXTAUTH_SECRET|SECRET_KEY)\b[^\n]{0,40}(?:\|\||\?\?|\bor\b|getenv\([^,]+,)\s*[\"'][^\"']{1,32}[\"']", t):
+                add("PF014", "Auth secret has a hardcoded fallback", "high", "confirmed", rel, line_of(t, m.start()),
+                    "If the env var is missing in production, tokens are signed with a guessable secret and can be forged.",
+                    "Fail fast when the secret is missing instead of falling back.")
+
+        # PF010: CORS wildcard with credentials
+        if not ex and re.search(r"credentials\s*:\s*true|Allow-Credentials['\"]?\s*[,:]\s*['\"]?true", t, re.I):
+            m = re.search(r"origin\s*:\s*(?:true|['\"]\*['\"])|Allow-Origin['\"]?\s*[,:]\s*['\"]\*", t)
+            if m:
+                add("PF010", "CORS reflects any origin with credentials", "high", "needs_validation", rel, line_of(t, m.start()),
+                    "Any website can make logged-in requests to your API on behalf of your users.",
+                    "Allow-list your own origins explicitly.")
+
+        # PF013: unauthenticated AI endpoint (billing abuse)
+        is_route = re.search(r"(^|/)(api|routes|functions|server)/|route\.(t|j)s$|supabase/functions/", low) and not client
+        if is_route and not ex and re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I):
+            if not re.search(r"getUser|getSession|auth\(\)|currentUser|getServerSession|verifyIdToken|requireAuth|isAuthenticated|"
+                             r"clerk|jwt\.verify|jwtVerify|Authorization|withAuth|session\.user|auth\.uid|@login_required|Depends\(|"
+                             r"\b(?:get|require|check|verify|validate|ensure)\w*(?:User|Profile|Session|Auth|Token|ApiKey)\w*\(", t) \
+                    and not re.search(r"rate.?limit|limiter|Ratelimit|upstash|throttle|turnstile|recaptcha|hcaptcha", t, re.I):
+                m = re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I)
+                add("PF013", "AI endpoint with no auth and no rate limit", "high", "needs_validation", rel, line_of(t, m.start()),
+                    "Anyone can script this endpoint and spend your LLM budget (the #1 surprise bill for AI apps).",
+                    "Require a signed-in user and add a per-user rate limit (e.g. Upstash Ratelimit) plus a hard spend cap.")
+
+    # PF004/PF005 across all SQL
+    sql = {r: t for r, t in contents.items() if r.lower().endswith(".sql") and not is_example_file(r)}
+    created: dict[str, tuple[str, int]] = {}
+    rls_on: set[str] = set()
+    for rel, t in sql.items():
+        for m in re.finditer(r"create\s+table\s+(?:if\s+not\s+exists\s+)?((?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?)", t, re.I):
+            schema_q = m.group(1).lower()
+            if "." in schema_q and not schema_q.replace('"', "").startswith("public."):
+                continue
+            created.setdefault(m.group(2).lower(), (rel, line_of(t, m.start())))
+        for m in re.finditer(r"alter\s+table\s+(?:only\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s+enable\s+row\s+level\s+security", t, re.I):
+            rls_on.add(m.group(1).lower())
+        for m in re.finditer(r"create\s+policy\s+[^;]*?;", t, re.I | re.S):
+            pol = m.group(0)
+            if re.search(r"(using|with\s+check)\s*\(\s*true\s*\)", pol, re.I):
+                cmd = re.search(r"\bfor\s+(all|select|insert|update|delete)\b", pol, re.I)
+                cmd = cmd.group(1).lower() if cmd else "all"
+                to_anon = re.search(r"\bto\s+[^;]*\b(anon|public)\b", pol, re.I) or not re.search(r"\bto\s+", pol, re.I)
+                if cmd == "select":
+                    add("PF005", "RLS policy lets anyone read every row", "medium", "needs_validation", rel, line_of(t, m.start()),
+                        "Fine for truly public data (e.g. blog posts); a leak for anything per-user.",
+                        "Scope it: `using (auth.uid() = user_id)`.")
+                else:
+                    add("PF005", f"RLS policy lets {'anyone' if to_anon else 'any signed-in user'} {cmd} every row",
+                        "critical" if to_anon else "high", "confirmed", rel, line_of(t, m.start()),
+                        "`using (true)`/`with check (true)` turns RLS off for this operation.",
+                        "Scope it to the owner: `using (auth.uid() = user_id) with check (auth.uid() = user_id)`.")
+    if project["supabase"]:
+        for tbl, (rel, ln) in created.items():
+            if tbl not in rls_on:
+                add("PF004", f"Supabase table `{tbl}` has no Row Level Security", "critical",
+                    "confirmed", rel, ln,
+                    "Tables in the public schema are readable and writable by anyone holding the anon key, which ships in your frontend.",
+                    f"`alter table public.{tbl} enable row level security;` then add owner-scoped policies.")
+
+    # de-duplicate by fingerprint
+    seen, uniq = set(), []
+    for f in findings:
+        if f.fingerprint not in seen:
+            seen.add(f.fingerprint)
+            uniq.append(f)
+    uniq.sort(key=lambda f: (-SEV_ORDER[f.severity], f.confidence != "confirmed", f.file, f.line))
+    return uniq, project
+
+
+def load_ignore(root: str) -> set[str]:
+    p = os.path.join(root, ".kneepads-ignore")
+    out = set()
+    if os.path.exists(p):
+        for ln in open(p, encoding="utf-8"):
+            ln = ln.split("#", 1)[0].strip()
+            if ln:
+                out.add(ln)
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Pre-launch security scan for AI-built apps")
+    ap.add_argument("path", nargs="?", default=".")
+    ap.add_argument("--json", dest="json_out")
+    ap.add_argument("--min-severity", default="low", choices=list(SEV_ORDER))
+    ap.add_argument("--no-redact", action="store_true", help="(unused for secrets: they are always redacted)")
+    ap.add_argument("--quiet", action="store_true")
+    a = ap.parse_args(argv)
+    root = os.path.abspath(a.path)
+    if not os.path.isdir(root):
+        print(f"not a directory: {root}", file=sys.stderr)
+        return 2
+    findings, project = scan(root)
+    ignored = load_ignore(root)
+    findings = [f for f in findings if f.fingerprint not in ignored and SEV_ORDER[f.severity] >= SEV_ORDER[a.min_severity]]
+    nogo = any(f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2 for f in findings)
+    verdict = "NO-GO" if nogo else ("CHECK" if findings else "GO")
+    report = {"tool": "kneepads", "version": VERSION, "verdict": verdict, "stack": {k: v for k, v in project.items() if v},
+              "counts": {s: sum(1 for f in findings if f.severity == s) for s in SEV_ORDER},
+              "findings": [asdict(f) for f in findings]}
+    if a.json_out:
+        with open(a.json_out, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=2)
+    if not a.quiet:
+        icon = {"NO-GO": "🛑", "CHECK": "🟡", "GO": "✅"}[verdict]
+        print(f"{icon} kneepads {VERSION}: {verdict}  ({len(findings)} findings; stack: {', '.join(report['stack']) or 'unknown'})")
+        for f in findings:
+            tag = "" if f.confidence == "confirmed" else " (verify)"
+            print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.file}:{f.line}  {f.evidence}\n             fix: {f.fix}  #{f.fingerprint}")
+    return 1 if nogo else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

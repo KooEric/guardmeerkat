@@ -1,0 +1,128 @@
+"""Tests for kneepads's scanner. Run: python3 -m unittest discover -s tests
+
+Fake secrets are assembled at runtime so that this repository never contains
+strings that look like live keys (and secret scanners don't flag it).
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCAN = os.path.join(HERE, "..", "skills", "kneepads", "scripts", "scan.py")
+
+
+def fake_jwt(role):
+    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+    return enc({"alg": "HS256", "typ": "JWT"}) + "." + enc({"iss": "supabase", "role": role, "ref": "abcdefghijklmnop"}) + ".c2lnbmF0dXJlLXNpZ25hdHVyZQ"
+
+
+def write(root, rel, text):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as fh:
+        fh.write(text)
+
+
+def run(root):
+    out = os.path.join(root, "..", "report.json")
+    proc = subprocess.run([sys.executable, "-I", SCAN, root, "--json", out, "--quiet"], capture_output=True, text=True)
+    with open(out) as fh:
+        return proc.returncode, json.load(fh)
+
+
+def vulnerable_app(root):
+    stripe = "sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7dc" + "Xq1"
+    openai = "sk-" + "proj-" + "A" * 20 + "b" * 20
+    write(root, "package.json", json.dumps({"dependencies": {"next": "15", "@supabase/supabase-js": "2", "stripe": "17", "openai": "5"}}))
+    write(root, ".gitignore", "node_modules\n")
+    write(root, ".env", f"STRIPE_SECRET_KEY={stripe}\nNEXT_PUBLIC_OPENAI_API_KEY={openai}\n")
+    write(root, "lib/admin.ts", f"export const key = '{fake_jwt('service_role')}'\n")
+    write(root, "lib/anon.ts", f"export const anon = '{fake_jwt('anon')}'\n")
+    write(root, "components/Chat.tsx", "'use client'\nimport OpenAI from 'openai'\nconst c = new OpenAI({ apiKey: process.env.NEXT_PUBLIC_OPENAI_API_KEY, dangerouslyAllowBrowser: true })\n")
+    write(root, "app/api/stripe/route.ts",
+          "import Stripe from 'stripe'\nexport async function POST(req) {\n const event = await req.json()\n"
+          " if (event.type === 'checkout.session.completed') { await markPaid(event.data.object) }\n return Response.json({ok:true})\n}\n")
+    write(root, "app/api/chat/route.ts",
+          "import OpenAI from 'openai'\nconst openai = new OpenAI()\nexport async function POST(req){\n const {prompt}=await req.json()\n"
+          " const r = await openai.chat.completions.create({model:'gpt-5', messages:[{role:'user',content:prompt}]})\n return Response.json(r)\n}\n")
+    write(root, "app/api/user/route.ts", "export async function GET(req){ const id=new URL(req.url).searchParams.get('id'); return db.query(`select * from users where id = ${id}`) }\n")
+    write(root, "lib/auth.ts", "const secret = process.env.JWT_SECRET || 'dev-secret'\n")
+    write(root, "supabase/migrations/001_init.sql",
+          "create table public.profiles (id uuid primary key, email text);\n"
+          "create table public.notes (id uuid primary key, user_id uuid, body text);\n"
+          "alter table public.notes enable row level security;\n"
+          "create policy \"anyone can edit\" on public.notes for update to anon using (true);\n")
+    write(root, "firestore.rules", "rules_version = '2';\nservice cloud.firestore {\n match /databases/{db}/documents {\n"
+          "  match /{document=**} {\n   allow read, write: if request.time < timestamp.date(2027, 1, 1);\n  }\n }\n}\n")
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+
+
+def clean_app(root):
+    write(root, "package.json", json.dumps({"dependencies": {"next": "15", "@supabase/supabase-js": "2", "stripe": "17", "openai": "5"}}))
+    write(root, ".gitignore", ".env*\n!.env.example\n")
+    write(root, ".env.example", "STRIPE_SECRET_KEY=sk_live_xxxxxxxxxxxxxxxxxxxxxxxx\nNEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key\n")
+    write(root, ".env", "STRIPE_SECRET_KEY=" + "sk_" + "live_" + "Z" * 30 + "\n")  # gitignored, local only
+    write(root, "app/api/stripe/route.ts",
+          "import Stripe from 'stripe'\nexport async function POST(req){ const sig=req.headers.get('stripe-signature');\n"
+          " const event = stripe.webhooks.constructEvent(await req.text(), sig, process.env.STRIPE_WEBHOOK_SECRET)\n"
+          " if (event.type === 'checkout.session.completed') {}\n}\n")
+    write(root, "app/api/chat/route.ts",
+          "import OpenAI from 'openai'\nimport { auth } from '@/auth'\nexport async function POST(req){ const s = await auth(); if(!s) return new Response(null,{status:401});\n"
+          " await ratelimit.limit(s.user.id); return openai.chat.completions.create({}) }\n")
+    write(root, "app/api/user/route.ts", "export async function GET(req){ return db.query('select * from users where id = $1', [id]) }\n")
+    write(root, "supabase/migrations/001_init.sql",
+          "create table public.notes (id uuid primary key, user_id uuid, body text);\n"
+          "alter table public.notes enable row level security;\n"
+          "create policy \"own notes\" on public.notes for all to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);\n")
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "add", "-A"], check=True)
+
+
+class ScanTests(unittest.TestCase):
+    def test_vulnerable_app_is_no_go(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            vulnerable_app(root)
+            code, rep = run(root)
+            rules = {f["rule"] for f in rep["findings"]}
+            self.assertEqual(code, 1)
+            self.assertEqual(rep["verdict"], "NO-GO")
+            for r in ["PF001", "PF002", "PF003", "PF004", "PF005", "PF006", "PF007", "PF008", "PF011", "PF013", "PF014"]:
+                self.assertIn(r, rules, r)
+            titles = " ".join(f["title"] for f in rep["findings"])
+            self.assertIn("`profiles`", titles)
+            self.assertNotIn("`notes` has no Row", titles)
+            # anon key is public by design and must not be flagged as service_role
+            self.assertFalse(any(f["file"] == "lib/anon.ts" for f in rep["findings"]))
+            # secrets are never printed in full
+            blob = json.dumps(rep)
+            self.assertNotIn("4eC39HqLyjWDarjtT1zdp7dc", blob)
+
+    def test_clean_app_is_go(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            clean_app(root)
+            code, rep = run(root)
+            self.assertEqual(rep["findings"], [], json.dumps(rep["findings"], indent=1))
+            self.assertEqual(code, 0)
+            self.assertEqual(rep["verdict"], "GO")
+
+    def test_ignore_file_suppresses_by_fingerprint(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            vulnerable_app(root)
+            _, rep = run(root)
+            fps = [f["fingerprint"] for f in rep["findings"]]
+            write(root, ".kneepads-ignore", "\n".join(fps) + "\n")
+            code, rep2 = run(root)
+            self.assertEqual(rep2["findings"], [])
+            self.assertEqual(code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

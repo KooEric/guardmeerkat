@@ -31,4 +31,10 @@ runs:
         args=("$GM_PATH" --min-severity "$GM_MIN")
         if [ "$GM_HISTORY" = "true" ]; then args+=(--history); fi
         if [ -n "$GM_SARIF" ]; then args+=(--sarif "$GM_SARIF"); fi
-        python3 "$GM_ROOT/skills/guardmeerkat/scripts/scan.py" "${args[@]}"
+        set +e
+        python3 "$GM_ROOT/skills/guardmeerkat/scripts/scan.py" "${args[@]}" | tee "$RUNNER_TEMP/guardmeerkat.txt"
+        code=${PIPESTATUS[0]}
+        if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+          { echo '```text'; cat "$RUNNER_TEMP/guardmeerkat.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$code"

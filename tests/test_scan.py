@@ -465,6 +465,26 @@ class SkillScanTests(unittest.TestCase):
                 self.assertEqual(json.load(fh)["findings"], [])
 
 
+class HtmlReportTests(unittest.TestCase):
+    def test_html_report_is_self_contained_and_escaped(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "supabase/migrations/1.sql",
+                  'create table public.notes (id int, body text);\n'
+                  'alter table public.notes enable row level security;\n'
+                  'create policy "<img src=x onerror=1>" on public.notes for all using (true);\n')
+            write(root, "package.json", '{"dependencies": {"@supabase/supabase-js": "2"}}')
+            out = os.path.join(d, "r.html")
+            subprocess.run([sys.executable, "-I", SCAN, root, "--html", out, "--quiet"])
+            with open(out, encoding="utf-8") as fh:
+                page = fh.read()
+            self.assertIn("NO-GO", page)
+            self.assertIn("Fix before launch", page)
+            self.assertNotIn("<img", page)
+            self.assertNotIn("<script", page)
+            self.assertNotIn("http", page.split("<footer>")[0].split("</style>")[0])
+
+
 class AnswerKeyAppTests(unittest.TestCase):
     """examples/tablemate has 13 planted holes and 10 look-alikes; examples/tablemate/ANSWERS.md is the key."""
 

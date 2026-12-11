@@ -9,7 +9,7 @@ It only reads files. It never runs the target app and never uses a key it finds.
 
 Usage:
   python3 scan.py [PATH] [--json OUT.json] [--min-severity low|medium|high|critical]
-                  [--history] [--sarif OUT.sarif] [--quiet]
+                  [--history] [--sarif OUT.sarif] [--html OUT.html] [--quiet]
 
 Exit codes: 0 = GO, 1 = NO-GO (a confirmed high/critical finding), 2 = usage error.
 """
@@ -892,6 +892,41 @@ def render(findings, verdict, stack, comparing=False) -> str:
     return "\n".join(out)
 
 
+def to_html(findings, verdict, stack, name) -> str:
+    """One self-contained page (no scripts, no outside requests) to keep or send to a teammate."""
+    from html import escape as e
+    color = {"NO-GO": "#d1242f", "CHECK": "#9a6700", "GO": "#1a7f37"}[verdict]
+    fix_now = [f for f in findings if f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2]
+    look = [f for f in findings if f not in fix_now and SEV_ORDER[f.severity] >= 1]
+    notes = [f for f in findings if SEV_ORDER[f.severity] == 0]
+
+    def card(f):
+        loc = f"{f.file}:{f.line}" if f.line else f.file
+        return (f"<article><h3>{e(f.title)}</h3><p class=m>{e(loc)} · {e(f.severity)} · {e(f.rule)} · #{e(f.fingerprint)}</p>"
+                + (f"<pre>{e(f.evidence[:200])}</pre>" if f.evidence else "")
+                + (f"<p><b>Why</b> {e(f.why)}</p>" if f.why else "") + f"<p><b>Fix</b> {e(f.fix)}</p></article>")
+
+    def section(title, items):
+        return f"<h2>{e(title)} ({len(items)})</h2>" + "".join(card(f) for f in items) if items else ""
+
+    body = (section("Fix before launch", fix_now) + section("Look at these first (need a person or an agent to confirm)", look)
+            + (f"<h2>Probably fine ({len(notes)})</h2><ul>" + "".join(f"<li>{e(f.title)} <span class=m>{e(f.file)}:{f.line}</span></li>" for f in notes) + "</ul>" if notes else "")
+            + ("" if findings else "<p>Nothing found by the scanner.</p>"))
+    return f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>guardmeerkat: {e(verdict)} · {e(name)}</title>
+<style>body{{font:16px/1.55 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#1f2328;background:#fff}}
+@media(prefers-color-scheme:dark){{body{{background:#0d1117;color:#e6edf3}}article{{border-color:#30363d!important}}pre{{background:#161b22!important}}}}
+.v{{display:inline-block;padding:6px 18px;border-radius:999px;background:{color};color:#fff;font-weight:700;font-size:22px}}
+h1{{font-size:22px;margin:18px 0 4px}}h2{{font-size:17px;margin:34px 0 10px}}h3{{font-size:16px;margin:0 0 4px}}
+article{{border:1px solid #d0d7de;border-radius:10px;padding:14px 16px;margin:10px 0}}.m{{color:#848d97;font-size:13px;margin:0 0 8px}}
+pre{{background:#f6f8fa;padding:8px 10px;border-radius:6px;overflow:auto;font-size:13px;margin:8px 0}}p{{margin:6px 0}}footer{{margin:40px 0;color:#848d97;font-size:13px}}</style>
+<span class=v>{e(verdict)}</span><h1>{e(name)}</h1>
+<p class=m>{len(fix_now)} to fix before launch · {len(look)} to look at · {len(notes)} probably fine · stack: {e(', '.join(stack) or 'unknown')}</p>
+{body}
+<footer>guardmeerkat {VERSION} read this project's code and config only. It did not run the app, and logic bugs and the live site are not covered by this page.
+Secrets are never shown in full.</footer></html>"""
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pre-launch security scan for AI-built apps")
     ap.add_argument("path", nargs="?", default=".")
@@ -900,6 +935,7 @@ def main(argv=None) -> int:
     ap.add_argument("--history", action="store_true", help="also look for secrets that were committed and later deleted")
     ap.add_argument("--sarif", dest="sarif_out", help="write findings as SARIF 2.1.0 (GitHub code scanning)")
     ap.add_argument("--baseline", help="a report saved earlier with --json; shows what was fixed, what is left and what is new")
+    ap.add_argument("--html", dest="html_out", help="write a one-page report to keep or share")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     root = os.path.abspath(a.path)
@@ -936,6 +972,9 @@ def main(argv=None) -> int:
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
+    if a.html_out:
+        with open(a.html_out, "w", encoding="utf-8") as fh:
+            fh.write(to_html(findings, verdict, report["stack"], os.path.basename(root)))
     if a.sarif_out:
         with open(a.sarif_out, "w", encoding="utf-8") as fh:
             json.dump(to_sarif(findings), fh, indent=2)

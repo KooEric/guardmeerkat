@@ -58,7 +58,7 @@ No install, no account, nothing sent anywhere. In your project folder:
 curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
 ```
 
-<p align="center"><img src="assets/report.png" width="760" alt="Real guardmeerkat output on the demo app: NO-GO, eight things to fix before launch, each with the file, why it matters and the fix"></p>
+<p align="center"><img src="assets/demo.gif" width="760" alt="Real guardmeerkat output on the demo app: NO-GO with eight things to fix, then after the fixes a second scan showing NO-GO to GO with 14 fixed and nothing new"></p>
 
 That is the real output on [`examples/tablemate`](examples/tablemate), a demo app with planted holes
 and a published [answer key](examples/tablemate/ANSWERS.md). Every finding names the file and line,
@@ -156,6 +156,8 @@ One reviewer, code reading only. The method, the numbers and the limits are in
 
 [`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). Version 0.3.0 found 12 of the 13 and raised none of the look-alikes above a low note; the miss, a missing ownership check, led to rule PF025. The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix.
 
+Want something to keep or send to a teammate? `python3 scan.py . --html report.html` writes the same report as one self-contained page (no scripts, no outside requests, secrets never shown in full).
+
 ## Fix it, then prove it
 
 Ask the agent to fix what it found. It saves the first report, applies the fixes, and scans again
@@ -236,6 +238,12 @@ python3 skills/guardmeerkat/scripts/watch.py     # scan what changed since the l
 - uses: github/codeql-action/upload-sarif@v3   # optional: show findings in the Security tab
   if: always()
   with: { sarif_file: guardmeerkat.sarif }
+```
+
+The report also appears on the run's summary page. Save the workflow as `.github/workflows/guardmeerkat.yml` and you can show its result on your own README; the badge comes from GitHub and reflects the last real run:
+
+```markdown
+[![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/KooEric/guardmeerkat)
 ```
 
 **pre-commit** ([pre-commit.com](https://pre-commit.com)):

@@ -28,7 +28,7 @@ Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올�
 curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
 ```
 
-<p align="center"><img src="assets/report.png" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO, 출시 전에 고칠 것 8개와 각각의 파일, 이유, 수정 방법"></p>
+<p align="center"><img src="assets/demo.gif" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO와 고칠 것 8개, 그리고 수정 후 다시 스캔해 NO-GO에서 GO로 바뀌고 14개가 고쳐진 화면"></p>
 
 위 화면은 구멍을 일부러 심고 [정답지](examples/tablemate/ANSWERS.md)를 공개한 데모 앱 [`examples/tablemate`](examples/tablemate)의 실제 결과입니다. 모든 항목에 파일과 줄, 공격자가 할 수 있는 일, 고치는 방법이 붙습니다. 확실한 문제와 확인이 필요한 문제를 나눠 보여 주고, 괜찮아 보이는 것은 한 줄로만 적습니다.
 
@@ -123,10 +123,18 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 [`examples/tablemate`](examples/tablemate)는 구멍 13개와 안전한 닮은꼴 10개를 일부러 심어 둔 작은 식당 예약 앱이고, [정답지](examples/tablemate/ANSWERS.md)가 함께 있습니다. 0.3.0 버전은 13개 중 12개를 찾았고 닮은꼴은 하나도 낮은 참고 수준 위로 올리지 않았습니다. 놓친 하나(소유자 확인 누락)를 계기로 PF025 규칙을 만들었습니다. 데이터베이스 구멍은 실제 PostgreSQL과 PostgREST에 공격자의 요청을 수정 전후로 보내서 확인했습니다.
 
+보관하거나 동료에게 보낼 결과가 필요하면 `python3 scan.py . --html report.html`로 같은 내용을 한 장짜리 페이지로 만들 수 있습니다. 스크립트와 외부 요청이 없고 비밀 값은 전체가 표시되지 않습니다.
+
 ## 고치고, 고쳐졌는지 증명합니다
 
 발견한 문제를 고쳐 달라고 하면 첫 보고서를 저장하고, 수정한 뒤 그 보고서를 기준으로 다시 스캔합니다. "고쳤습니다"라는 말 대신 실제로 무엇이 바뀌었는지 보여 줍니다.
 
+```
+
+결과는 실행 요약 페이지에도 표시됩니다. 워크플로를 `.github/workflows/guardmeerkat.yml`로 저장하면 내 README에 결과 배지를 달 수 있습니다. 배지는 GitHub가 만들며 마지막 실제 실행 결과를 보여 줍니다.
+
+```markdown
+[![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/KooEric/guardmeerkat)
 ```
 Before: NO-GO  ->  After: GO
   fixed 3, remaining 0, new 0

@@ -151,7 +151,7 @@ It never executes what it scans, and the agent is told not to follow anything th
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }            # full history, for the deleted-secrets check
-- uses: KooEric/guardmeerkat@v0
+- uses: KooEric/guardmeerkat@v0.1.0
   with: { history: "true", sarif: guardmeerkat.sarif }
 - uses: github/codeql-action/upload-sarif@v3   # optional: show findings in the Security tab
   if: always()

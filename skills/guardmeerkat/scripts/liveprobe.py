@@ -5,12 +5,16 @@ Given the public URL of an app YOU own, it:
   1. downloads the page and its JavaScript bundles and looks for secrets shipped to the browser;
   2. if it finds a Supabase project and anon key there, asks the Data API (read-only) which
      tables an anonymous visitor can read, and reports table names, row counts and column names;
+     it also checks the storage buckets the site uses: which are public, and which let anyone
+     list their files (reported as a count and file types, never file names);
   3. if it finds a Firebase config, checks whether the Realtime Database root or the Storage
      bucket listing is open to everyone;
   4. checks a few files that should never be served (/.env, /.git/config).
 
 Safety properties (do not weaken these):
-  - GET requests only. It never writes, updates, deletes, signs up or logs in.
+  - Read requests only. Everything is a GET, except one request per storage bucket: Supabase's
+    file-listing endpoint accepts only POST, so that one read is sent as a POST with a fixed
+    body. It never writes, updates, deletes, uploads, signs up or logs in.
   - It never prints row values or full secrets: only counts, column names and 6-character prefixes.
   - It only uses keys the site already hands to every visitor.
   - It refuses to run without --i-own-this. Probing an app you do not own or have permission
@@ -41,6 +45,7 @@ TIMEOUT = 15
 MAX_JS = 25
 MAX_BYTES = 4_000_000
 MAX_TABLES = 40
+MAX_BUCKETS = 20
 SEV_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 SECRET_PATTERNS = [
@@ -62,6 +67,13 @@ FROM_RE = re.compile(r"\.from\(\s*[\"'`]([A-Za-z_][A-Za-z0-9_]{1,62})[\"'`]\s*\)
 SB_URL_RE = re.compile(r"https://[a-z0-9]{16,24}\.supabase\.co")
 FB_DB_RE = re.compile(r"https://[a-z0-9\-]+(?:-default-rtdb)?(?:\.[a-z0-9\-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)")
 FB_BUCKET_RE = re.compile(r"[\"']([a-z0-9\-]+\.(?:appspot\.com|firebasestorage\.app))[\"']")
+BUCKET_RES = [re.compile(r"storage\s*\.\s*from\(\s*[\"'`]([A-Za-z0-9][A-Za-z0-9_.\-]{0,99})[\"'`]\s*\)"),
+              re.compile(r"/storage/v1/(?:object|render/image)/(?:public|sign|authenticated)/([A-Za-z0-9][A-Za-z0-9_.\-]{0,99})/")]
+BUCKET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}")
+PRIVATE_BUCKET = re.compile(r"(?i)document|upload|invoice|receipt|contract|passport|kyc|private|customer|client|user|patient|"
+                            r"medical|resume|cv|attach|backup|export|report|statement|tax|signature|secret|internal|"
+                            r"staff|admin|payment|order|message|chat|id[-_]?card|licen[cs]e|record")
+PROBE_OBJECT = "__guardmeerkat_probe__"
 SCRIPT_RE = re.compile(r"<script[^>]+src=[\"']([^\"']+)[\"']", re.I)
 PRELOAD_RE = re.compile(r"<link[^>]+href=[\"']([^\"']+\.m?js(?:\?[^\"']*)?)[\"']", re.I)
 PRIVATE_TABLE = re.compile(r"(?i)staff|internal|admin|private|secret|note|message|chat|invoice|payment|payout|order|audit|"
@@ -84,7 +96,9 @@ class Finding:
 
 
 class Probe:
-    def __init__(self, base: str, extra_supabase: str | None = None, extra_tables: list[str] | None = None):
+    def __init__(self, base: str, extra_supabase: str | None = None, extra_tables: list[str] | None = None,
+                 extra_buckets: list[str] | None = None):
+        self.extra_buckets = [b for b in (extra_buckets or []) if BUCKET_NAME.fullmatch(b)]
         self.extra_tables = [t for t in (extra_tables or []) if re.fullmatch(r"[A-Za-z0-9_]+", t)]
         self.base = base.rstrip("/")
         self.findings: list[Finding] = []
@@ -96,9 +110,19 @@ class Probe:
         self.ctx = ssl.create_default_context()
 
     def get(self, url: str, headers: dict | None = None, limit: int = MAX_BYTES):
-        """GET only. Returns (status, headers, body_text) or (None, {}, '')."""
+        """GET. Returns (status, headers, body_text) or (None, {}, '')."""
+        return self._send("GET", url, headers, None, limit)
+
+    def list_bucket(self, url: str, bucket: str, headers: dict):
+        """The one non-GET request this tool sends: Supabase lists a bucket's files only over POST.
+        The body is fixed here and asks for the first page of names; it changes nothing."""
+        body = json.dumps({"prefix": "", "limit": 100, "offset": 0}).encode()
+        return self._send("POST", f"{url}/storage/v1/object/list/{urllib.parse.quote(bucket)}",
+                          {**headers, "Content-Type": "application/json"}, body, 400_000)
+
+    def _send(self, method: str, url: str, headers: dict | None, data: bytes | None, limit: int):
         self.requests += 1
-        req = urllib.request.Request(url, method="GET", headers={"User-Agent": UA, **(headers or {})})
+        req = urllib.request.Request(url, method=method, data=data, headers={"User-Agent": UA, **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.ctx) as r:
                 return r.status, dict(r.headers), r.read(limit).decode("utf-8", "replace")
@@ -181,6 +205,7 @@ class Probe:
             return
         url, key = urls[0], keys[0]
         hdr = {"apikey": key, "Authorization": "Bearer " + key}
+        self.check_storage(url, hdr, blob)
         st, _, body = self.get(url + "/rest/v1/", hdr)
         tables: list[str] = []
         if st == 200:
@@ -253,6 +278,82 @@ class Probe:
         if len(tally["not found"]) == n:
             self.notes.append("none of the tables exist here, so this run says nothing about your data: check the project URL or the table names")
 
+    def check_storage(self, url: str, hdr: dict, blob: str):
+        """Supabase storage: which buckets are public, and which let an anonymous visitor list files."""
+        names: list[str] = []
+        for rx in BUCKET_RES:
+            names += rx.findall(blob)
+        names += self.extra_buckets
+        st, _, body = self.get(url + "/storage/v1/bucket", hdr, limit=200_000)
+        if st == 200:
+            try:
+                listed = [b.get("name") or b.get("id") for b in json.loads(body) if isinstance(b, dict)]
+            except (ValueError, AttributeError):
+                listed = []
+            listed = [b for b in listed if isinstance(b, str) and BUCKET_NAME.fullmatch(b)]
+            if listed:
+                names += listed
+                self.notes.append(f"the storage bucket list itself is readable by anonymous visitors ({len(listed)} bucket(s))")
+        names = list(dict.fromkeys(names))
+        if not names:
+            self.not_checked.append("Supabase storage: no bucket names found in the site's scripts (pass them with --buckets a,b)")
+            return
+        if len(names) > MAX_BUCKETS:
+            self.notes.append(f"only the first {MAX_BUCKETS} of {len(names)} storage buckets were checked")
+        host = urllib.parse.urlsplit(url).netloc
+        tally = {"files listable by anyone": [], "public by link": [], "closed or not found": []}
+        for b in names[:MAX_BUCKETS]:
+            q = urllib.parse.quote(b)
+            st, _, body = self.get(f"{url}/storage/v1/object/public/{q}/{PROBE_OBJECT}", limit=5_000)
+            # A public bucket answers "object not found" for a file that does not exist;
+            # a private or missing bucket answers "bucket not found".
+            public = st is not None and "bucket not found" not in body.lower() and \
+                ("object not found" in body.lower() or "nosuchkey" in body.lower())
+            st, _, body = self.list_bucket(url, b, hdr)
+            entries = []
+            if st == 200:
+                try:
+                    entries = [e for e in json.loads(body) if isinstance(e, dict) and isinstance(e.get("name"), str)]
+                except ValueError:
+                    entries = []
+            entries = [e for e in entries if e["name"] != ".emptyFolderPlaceholder"]
+            sens = bool(PRIVATE_BUCKET.search(b))
+            where = f"{host}/storage/v1/object/list/{b}"
+            if entries:
+                tally["files listable by anyone"].append(b)
+                files = [e for e in entries if e.get("id")]
+                exts = sorted({e["name"].rsplit(".", 1)[-1].lower()[:8] for e in files if "." in e["name"]})
+                count = ("100 or more" if len(entries) >= 100 else str(len(entries))) + " entries at the top level"
+                ev = count + (f"; {len(entries) - len(files)} folder(s)" if len(files) < len(entries) else "") + \
+                    ("; file types: " + ", ".join(exts[:8]) if exts else "")
+                fix = ("Storage → Policies: remove the SELECT policy on storage.objects that applies to `anon` (or to everyone) for "
+                       f"this bucket, and replace it with one scoped to the owner, e.g. `bucket_id = '{b}' and owner = auth.uid()`."
+                       + (" Also make the bucket private and hand out signed URLs." if public else ""))
+                if sens:
+                    self.add("LP005", f"Anyone can list and download the files in storage bucket `{b}`", "critical", "confirmed",
+                             where, ev, "A visitor with the key from your page source can list every file here and download each one, "
+                             "without signing in.", fix)
+                else:
+                    self.add("LP005", f"Anyone can list the files in storage bucket `{b}`", "medium", "needs_validation",
+                             where, ev, "Fine for assets meant for everyone (product photos). A leak if users upload their own files here, "
+                             "because a visitor can enumerate and download all of them.", fix)
+            elif public:
+                tally["public by link"].append(b)
+                if sens:
+                    self.add("LP005", f"Storage bucket `{b}` is public, and its name does not sound public", "high", "needs_validation",
+                             f"{host}/storage/v1/object/public/{b}/", "files cannot be listed, but any file opens for anyone who has or guesses its link",
+                             "Links to these files work forever for anyone, signed in or not; they leak through chat, email and browser history, "
+                             "and predictable names can be guessed.",
+                             f"Make it private (`update storage.buckets set public = false where id = '{b}';`) and serve files with signed URLs.")
+            else:
+                tally["closed or not found"].append(b)
+        n = min(len(names), MAX_BUCKETS)
+        self.checked.append(f"{n} Supabase storage bucket(s): " + ", ".join(f"{len(v)} {k}" for k, v in tally.items() if v))
+        quiet_public = [b for b in tally["public by link"] if not PRIVATE_BUCKET.search(b)]
+        if quiet_public:
+            self.notes.append("public storage bucket(s), fine if everything in them is meant for everyone: " + ", ".join(quiet_public[:8]))
+        self.notes.append("storage: a bucket the site never names in its scripts is not covered, and files behind a sign-in were not tried")
+
     def check_firebase(self, texts: dict[str, str]):
         blob = "\n".join(texts.values())
         dbs, buckets = FB_DB_RE.findall(blob), FB_BUCKET_RE.findall(blob)
@@ -319,6 +420,7 @@ def main(argv=None) -> int:
     ap.add_argument("--i-own-this", action="store_true", help="confirm you own this app or have written permission to test it")
     ap.add_argument("--supabase-url", help="your Supabase project URL, if it is not found in the page")
     ap.add_argument("--tables", help="comma-separated table names to try as well (e.g. from your migrations)")
+    ap.add_argument("--buckets", help="comma-separated storage bucket names to try as well")
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -332,7 +434,8 @@ def main(argv=None) -> int:
               "Only use it on an app you own or have written permission to test, then add --i-own-this.", file=sys.stderr)
         return 2
     p = Probe(f"{pu.scheme}://{pu.netloc}{pu.path}", extra_supabase=a.supabase_url,
-              extra_tables=[t.strip() for t in (a.tables or "").split(",") if t.strip()])
+              extra_tables=[t.strip() for t in (a.tables or "").split(",") if t.strip()],
+              extra_buckets=[b.strip() for b in (a.buckets or "").split(",") if b.strip()])
     ok = p.run()
     if not ok:
         print("could not reach " + a.url, file=sys.stderr)
@@ -346,7 +449,7 @@ def main(argv=None) -> int:
             json.dump(report, fh, indent=2)
     if not a.quiet:
         icon = {"EXPOSED": "🛑", "CHECK": "🟡", "NOTHING-EXPOSED": "✅"}[verdict]
-        print(f"{icon} guardmeerkat liveprobe {VERSION}: {verdict}  ({len(p.findings)} findings, {p.requests} GET requests to {p.base})")
+        print(f"{icon} guardmeerkat liveprobe {VERSION}: {verdict}  ({len(p.findings)} findings, {p.requests} read-only requests to {p.base})")
         for f in p.findings:
             tag = "" if f.confidence == "confirmed" else " (verify)"
             print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.where}  {f.evidence}\n             fix: {f.fix}")

@@ -204,8 +204,10 @@ Give it the URL of an app you own:
    Fix: alter table public.profiles enable row level security;  + owner-only policy
 ```
 
-It uses only what your site already hands to every visitor, sends GET requests only, and reports
-table names, row counts and column names: never row values, never full keys. It refuses to run
+It uses only what your site already hands to every visitor, sends read requests only, and reports
+table names, row counts and column names: never row values, never full keys. It also checks your
+Supabase storage buckets: which are public, and which let any visitor list every file (reported
+as a count and file types, never file names). It refuses to run
 without `--i-own-this`, and the agent is told to ask you first. Only test apps you own.
 
 ## It also watches your agent
@@ -291,8 +293,8 @@ Guardmeerkat is a pre-launch check for small apps, not a penetration test. A GO 
 launch-day mistakes were found", not "this app is secure".
 
 - **It reads code.** Settings that live only in a dashboard (RLS switched off by hand, a bucket made public
-  in the console) are invisible to the scan. The live check covers part of that gap (Supabase tables, Firebase database
-  and storage); it does not check Supabase storage buckets yet.
+  in the console) are invisible to the scan. The live check covers part of that gap (Supabase tables and storage buckets,
+  Firebase database and storage), but only for the tables and buckets your site names in its scripts.
 - **The scanner finds shapes, not meaning.** On other tools' planted holes it finds 27 of 42. The 15 it
   misses are mostly logic: a transfer that trusts the sender id in the request, a team policy that forgets
   the team, an AI tool acting on an id the model chose, stored XSS. The agent's reading pass is aimed at

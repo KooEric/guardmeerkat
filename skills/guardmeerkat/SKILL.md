@@ -211,11 +211,13 @@ and do not reproduce its requests by hand with curl or any other tool.
 python3 "${CLAUDE_SKILL_DIR:-.}/scripts/liveprobe.py" https://their-app.example --i-own-this --json /tmp/guardmeerkat-live.json
 ```
 
-What it does, and all it does: GET requests only; reads the page and its own JavaScript files
-for shipped secrets; if a Supabase anon key is in the page, asks which tables an anonymous
-visitor can read; checks whether a Firebase database root or storage listing is open; checks
-that `/.env` and `/.git/config` are not served. It reports table names, row counts and column
-names, never row values or full keys.
+What it does, and all it does: read requests only (GET, plus one fixed POST per Supabase storage
+bucket, because the file-listing endpoint accepts nothing else); reads the page and its own
+JavaScript files for shipped secrets; if a Supabase anon key is in the page, asks which tables an
+anonymous visitor can read, which storage buckets are public, and which let anyone list their
+files; checks whether a Firebase database root or storage listing is open; checks that `/.env`
+and `/.git/config` are not served. It reports table names, row counts, column names, and for
+buckets a file count and file types: never row values, file names or full keys.
 
 Rules for you:
 - Never go further than the script. No writes, no sign-ups, no other endpoints, no guessing IDs,
@@ -227,7 +229,13 @@ Rules for you:
 - If a secret was served to browsers, it must be rotated even after the code is fixed.
 - Supabase no longer lists tables to the anon key, so the script tries the table names it finds
   in the site's own scripts. When you also have the repository, pass every table from its
-  migrations with `--tables a,b,c` so tables the browser never names are covered too.
+  migrations with `--tables a,b,c` so tables the browser never names are covered too. Do the same
+  for storage buckets with `--buckets a,b` (look for `storage.buckets` inserts and
+  `storage.from(...)` calls).
+- A bucket reported as "public by link" with an ordinary name is a note, not a finding. Ask the
+  user one question: "Do users upload their own files to `<bucket>`?" If yes, it should be private
+  with signed URLs.
+- Never open, download or list further into a bucket yourself. The count and file types are the proof.
 - Report the script's `checked` and `not checked` lines as they are. A clean result covers only
   what was checked: never turn "nothing exposed" into "the app is secure".
 - If the script cannot reach the site (network policy, proxy), say so and give the user the

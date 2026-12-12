@@ -687,5 +687,86 @@ class AnswerKeyAppTests(unittest.TestCase):
             self.assertEqual(len(after["compare"]["fixed"]), 15)
 
 
+class LiveProbeStorageTests(unittest.TestCase):
+    """liveprobe against a stand-in for Supabase storage served on localhost."""
+
+    def test_buckets_public_listable_and_closed(self):
+        import http.server
+        import threading
+        seen = []
+        page_js = 'const c=createClient(U,"%s");c.storage.from("customer-documents");c.storage.from("menu-photos");' \
+                  'c.storage.from("drafts");' % fake_jwt("anon")
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _out(self, code, body, ctype="application/json"):
+                data = body.encode()
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                seen.append(("GET", self.path))
+                if self.path == "/":
+                    return self._out(200, '<html><script src="/app.js"></script></html>', "text/html")
+                if self.path == "/app.js":
+                    return self._out(200, page_js, "text/javascript")
+                if self.path.startswith("/storage/v1/object/public/"):
+                    bucket = self.path.split("/")[5]
+                    if bucket in ("customer-documents", "menu-photos"):
+                        return self._out(400, '{"statusCode":"404","error":"not_found","message":"Object not found"}')
+                    return self._out(400, '{"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}')
+                if self.path == "/storage/v1/bucket":
+                    return self._out(200, "[]")
+                return self._out(404, "{}")
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+                seen.append(("POST", self.path, body))
+                if self.path == "/storage/v1/object/list/customer-documents":
+                    return self._out(200, json.dumps([
+                        {"name": "passport-of-a-real-person.pdf", "id": "1", "metadata": {"size": 10}},
+                        {"name": "scan.JPG", "id": "2", "metadata": {"size": 10}},
+                        {"name": "2026", "id": None, "metadata": None}]))
+                return self._out(200, "[]")
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = "http://127.0.0.1:%d" % srv.server_address[1]
+        probe = os.path.join(HERE, "..", "skills", "guardmeerkat", "scripts", "liveprobe.py")
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, "live.json")
+                proc = subprocess.run([sys.executable, "-I", probe, base + "/", "--i-own-this", "--supabase-url", base,
+                                       "--json", out], capture_output=True, text=True)
+                with open(out) as fh:
+                    rep = json.load(fh)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        lp5 = [f for f in rep["findings"] if f["rule"] == "LP005"]
+        self.assertEqual(len(lp5), 1, json.dumps(rep, indent=1))
+        f = lp5[0]
+        self.assertEqual((f["severity"], f["confidence"]), ("critical", "confirmed"))
+        self.assertIn("customer-documents", f["title"])
+        self.assertIn("file types: jpg, pdf", f["evidence"])
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual(rep["verdict"], "EXPOSED")
+        # file names are personal data: they must not appear anywhere in the output
+        self.assertNotIn("passport", json.dumps(rep) + proc.stdout)
+        self.assertTrue(any("1 files listable by anyone, 1 public by link, 1 closed or not found" in c for c in rep["checked"]), rep["checked"])
+        self.assertTrue(any("menu-photos" in n for n in rep["notes"]))
+        # the only non-GET requests are the fixed listing reads
+        posts = [r for r in seen if r[0] != "GET"]
+        self.assertEqual(len(posts), 3)
+        for _, path, body in posts:
+            self.assertTrue(path.startswith("/storage/v1/object/list/"))
+            self.assertEqual(json.loads(body), {"prefix": "", "limit": 100, "offset": 0})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -323,7 +323,7 @@ class Probe:
                 tally["files listable by anyone"].append(b)
                 files = [e for e in entries if e.get("id")]
                 exts = sorted({e["name"].rsplit(".", 1)[-1].lower()[:8] for e in files if "." in e["name"]})
-                count = ("100 or more" if len(entries) >= 100 else str(len(entries))) + " entries at the top level"
+                count = ("100 or more" if len(entries) >= 100 else str(len(entries))) + (" entry" if len(entries) == 1 else " entries") + " at the top level"
                 ev = count + (f"; {len(entries) - len(files)} folder(s)" if len(files) < len(entries) else "") + \
                     ("; file types: " + ", ".join(exts[:8]) if exts else "")
                 fix = ("Storage → Policies: remove the SELECT policy on storage.objects that applies to `anon` (or to everyone) for "

@@ -37,25 +37,24 @@
 
 ## Manual checks
 
-### 1. Someone else's data (IDOR)
-Search API routes, server actions and RPC functions for parameters named `id`, `userId`, `orgId`, `slug`.
-For each, find the database call and check that it filters by the session's user, not by the request's value.
-Proof: a route where user A can pass user B's id and the query has no ownership filter (and no RLS backing it).
+Each of these was a planted hole that the scanner missed in someone else's intentionally vulnerable
+app (benchmark/NOTES.md, run 6). The numbers match the questions in SKILL.md step 3.
 
-### 2. Trusting the client
-Search for `req.body` / `await req.json()` / form data fields named `price`, `amount`, `plan`, `role`,
-`isAdmin`, `userId`, `credits`. Proof: the value is written to the database or sent to Stripe without
-being recomputed on the server.
-
-### 3. Unprotected admin, cron and server actions
-List routes under `admin`, `internal`, `cron`, `debug`, and every `'use server'` function.
-Proof: no server-side session/role check (a hidden button is not a check). Cron routes need a secret header check.
+| # | Search for | It is a finding when | It is fine when |
+|---|---|---|---|
+| 1 | Routes under `admin`, `internal`, `cron`, `debug`; every `'use server'` function; pages that gate on `user.email`, `role` or a flag in client code | The server handler runs with no session or role check. A cron route has no secret header check | A middleware or wrapper you can cite does the check for that path |
+| 2 | Request fields `id`, `userId`, `user_id`, `from_user_id`, `ownerId`, `orgId`, `accountId`, `slug` in handlers, edge functions and RPC arguments | The value picks the row and the query has no filter on the signed-in user, and the client is the service role (or the table has no RLS) | The query runs with the caller's token and an owner-scoped policy covers that operation |
+| 3 | `price`, `amount`, `total`, `totalCents`, `quantity`, `credits`, `plan`, `role`, `isAdmin` read from `req.json()`, `req.body` or form data | The value is stored, charged, or decides access without being recomputed from your own tables | Donations and tips; or the server recomputes and rejects a mismatch |
+| 4 | LLM tool or function definitions (`tools: [`, `function_call`, `tool_use`) and the code that executes them | A tool acts on an id, email or user that came from the model's arguments, and the model reads text other users wrote | The handler takes the user from the session and checks the row belongs to them |
+| 5 | `dangerouslySetInnerHTML`, `v-html`, `innerHTML`, `{@html`, unescaped template variables; `console.log`/logger calls near webhooks, auth and payments | Stored user text reaches the page unescaped; a secret, token or whole payment event is logged | The text is sanitised (cite the call), or the log holds ids only |
+| 6 | Policies with `exists (` or `in (select` | The subquery never mentions a column of the row being guarded | The subquery joins on the row (`team_id = projects.team_id`) |
+| 7 | The tables that policies read: memberships, roles, admins, invitations | A user can insert or update their own row there with any team or role | Only owners, a trigger or the server write to it |
+| 8 | `alter publication supabase_realtime add table`, `create view`, `security definer` | A table with private rows is published while its select policy is broad; a function returns even one value about a row the caller does not own | The projection is meant for everyone and holds nothing private |
 
 ### Also worth 60 seconds
-- Supabase Storage buckets created as `public` that hold user uploads.
-- `SECURITY DEFINER` SQL functions without a fixed `search_path` or an ownership check.
 - Open redirects in auth callbacks (`redirect(searchParams.get('next'))`).
 - File upload routes with no size or type limit.
+- A webhook handler that is correct but not idempotent: the same event delivered twice pays twice.
 
 ## Where to rotate keys
 

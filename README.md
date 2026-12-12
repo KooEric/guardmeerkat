@@ -66,8 +66,9 @@ says what an attacker can do, and gives the fix. Likely problems that need a sec
 apart from the ones that are certain, and things that are probably fine are one line each.
 
 **Why trust it:** it was tuned on 400 randomly drawn public Supabase projects with every NO-GO read
-by hand ([numbers and limits](#tested-on-real-repositories)), and it is scored against an app whose
-holes are known in advance.
+by hand ([numbers and limits](#tested-on-real-repositories)), and it is scored against apps whose
+holes are known in advance: our own demo, and the intentionally vulnerable apps that other security
+tools publish. What it still misses is written down too.
 
 ## Install
 
@@ -116,7 +117,7 @@ The mistakes that actually get AI-built apps breached in their first week:
 | 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
 | 🧨 | Service-role keys reachable from client code, SQL built from strings, auth secrets with a default, open CORS, debug mode | PF009–PF014 |
 | 🧩 | Beyond Supabase: Django `SECRET_KEY` in the repo and `@csrf_exempt`, FastAPI open CORS, Convex functions with no auth check, Clerk middleware that protects nothing, Prisma `$queryRawUnsafe`, secrets inside an Expo app config, tokens accepted without a signature check | PF016–PF021 |
-| 🧠 | Logic bugs the agent checks by reading your code: other users' data (IDOR), trusting prices/roles from the client, unprotected admin and cron routes | manual |
+| 🧠 | Logic bugs no pattern can find, which the agent reads for with eight fixed questions: who is calling, whose row is this, who decided the number, what does the AI model get to choose, where does stored text end up, does the policy actually mention the row | agent review |
 
 ## How it stays honest
 
@@ -124,7 +125,8 @@ A meerkat sentry stands watch while the others work, and only raises the alarm w
 
 1. **Scan.** A fast, literal scanner (`scan.py`, no installs, no network) produces *leads*.
 2. **Verify.** The agent opens each lead and must either confirm it with a file, a line and a one-sentence attack path, or reject it. No evidence, no finding.
-3. **Verdict.** You get GO or NO-GO, the few things to fix first, what was checked and clean, and what was not checked.
+3. **Read.** A scanner cannot tell whose row a request is allowed to touch. So the agent lists every door into the app (routes, server actions, edge functions, database functions, AI tools) and every database rule, and asks the same eight questions of each ([the list](skills/guardmeerkat/references/checks.md#manual-checks)). The same evidence bar applies.
+4. **Verdict.** You get GO or NO-GO, the few things to fix first, what was checked and clean, and what was not checked.
 
 It is also safe to run on code you don't trust yet:
 
@@ -150,6 +152,14 @@ Then the same 400 were used to look for what it misses: a loose pattern sweep an
 [gitleaks](https://github.com/gitleaks/gitleaks) were run over all of them and every extra hit was
 read. That found 3 real misses (now rules), 3 kinds of Supabase problem that had no rule (now
 PF022–PF024), and showed which "verify" leads were noise: one rule was 0 for 14 and was rewritten.
+
+**Where 0.5.0 stands.** Later runs added rules, so the numbers moved. On the same 400 the current
+version says GO 269, CHECK 92, NO-GO 39. The NO-GO count went up from 35 because policies whose only
+condition is "is signed in" are now recognised for what they are (7 more repositories). On 200
+repositories that do not use Supabase (Django, FastAPI, Convex, Clerk, Prisma, Expo), reading the
+first results cut Django NO-GOs from 28 to 7. On 80 Firebase repositories, two kinds of false alarm
+were removed and NO-GO went from 10 to 8. The skill check has its own numbers
+[below](#it-also-watches-your-agent).
 
 One reviewer, code reading only. The method, the numbers and the limits are in
 [`benchmark/NOTES.md`](benchmark/NOTES.md).
@@ -277,10 +287,21 @@ later. They are still in your git history, so they still need rotating.
 
 ## Limits
 
-Guardmeerkat is a pre-launch check for small apps, not a penetration test. It reads code; it does not see your
-live Supabase dashboard, cloud console or dependencies. A GO means "none of the common launch-day mistakes
-were found", not "this app is secure". For dependency and deep audits, pair it with tools like
-`osv-scanner`, `gitleaks` and a professional review.
+Guardmeerkat is a pre-launch check for small apps, not a penetration test. A GO means "none of the common
+launch-day mistakes were found", not "this app is secure".
+
+- **It reads code.** Settings that live only in a dashboard (RLS switched off by hand, a bucket made public
+  in the console) are invisible to the scan. The live check covers part of that gap (Supabase tables, Firebase database
+  and storage); it does not check Supabase storage buckets yet.
+- **The scanner finds shapes, not meaning.** On other tools' planted holes it finds 27 of 42. The 15 it
+  misses are mostly logic: a transfer that trusts the sender id in the request, a team policy that forgets
+  the team, an AI tool acting on an id the model chose, stored XSS. The agent's reading pass is aimed at
+  exactly these, but how many of them it catches has not been measured yet, so treat it as a second pair
+  of eyes and not a guarantee.
+- **No dependency audit.** Pair it with `osv-scanner`, and with `gitleaks` for a deeper secret sweep.
+- **One reviewer** checked the benchmark results, by reading code only.
+
+For anything that handles money or health data, get a professional review as well.
 
 ## Contributing
 

@@ -46,16 +46,51 @@ The scanner is fast and literal. You are the verifier. For each lead, open the f
 `needs_validation` leads must be resolved to one or the other; do not pass them through.
 `references/checks.md` lists, per rule, what proves and what disproves it.
 
-### 3. Look where the scanner cannot
+### 3. Read what the scanner cannot judge
 
-Regex cannot see logic bugs. Spend a few minutes on the three that hurt most
-(details in `references/checks.md`, section "Manual checks"):
+The scanner matches shapes. It cannot tell whose row a query returns or what a number means. On
+intentionally vulnerable apps written by other people it missed about a third of the planted holes
+even after tuning, and nearly all of those were of the kinds below. This step is where you earn
+the verdict, so do it even when the scan is clean. `references/checks.md`, section "Manual checks",
+has what to search for and what counts as proof for each.
 
-1. **Someone else's data (IDOR)**: do API routes that take an `id` check that the row belongs to the signed-in user?
-2. **Trusting the client**: are price, plan, role, `isAdmin` or `userId` taken from the request body?
-3. **Unprotected admin and server actions**: are admin pages, cron routes and server actions checked on the server, not only hidden in the UI?
+**First make two short lists** (for yourself, not for the report):
 
-Apply the same evidence rule.
+- *Doors*: every place a request can enter. API routes, server actions, edge functions, RPC
+  functions (`create function` in SQL that the client calls with `.rpc()`), webhooks, cron routes,
+  and tools or functions an LLM is allowed to call.
+- *Rules*: every RLS policy, Firebase rule and storage policy, each with the table or path it guards.
+
+**Then ask these of each door.** Read the handler top to bottom; do not stop at the first check you see.
+
+1. **Who is calling?** Is there a server-side sign-in check before anything happens? A hidden
+   button, a client-side `if (user.email.endsWith(...))` or a comment is not a check.
+2. **Whose row is it?** Every id, `userId`, `from_user_id`, `orgId` or slug that comes from the
+   request: is the query also tied to the signed-in user, or backed by RLS because it runs with the
+   caller's token? With the service role key, RLS does not help.
+3. **Who decided the number?** Price, total, amount, quantity, credits, plan, role, `isAdmin`:
+   if it arrives in the request and is stored, charged or trusted without being recomputed from
+   your own data, the caller decides it. Check totals written to an orders table too, not only Stripe calls.
+4. **What does the model get to choose?** When an LLM tool call carries an order id, user id or
+   email, the model chose it, possibly from text an attacker wrote (a review, a support message).
+   The tool must take the user from the session, never from the model's arguments.
+5. **Where does stored text go?** User-written text rendered with `dangerouslySetInnerHTML`,
+   `v-html`, `innerHTML` or into an email template unescaped is stored XSS. Secrets, tokens or full
+   payment events written to logs are a leak.
+
+**And these of each rule.**
+
+6. **Does the condition mention the row?** `exists (select 1 from team_members where user_id =
+   auth.uid())` with no `and team_id = <this row's team_id>` is true for every member of any team.
+7. **Can a user write the thing the rule trusts?** A membership or role table whose insert policy
+   only checks `user_id = auth.uid()` lets anyone add themselves to any team as owner. Follow each
+   rule to the table it reads and check who can write there.
+8. **Is the table also published somewhere else?** A Realtime publication, a view, or a
+   `security definer` function on a table gives a second way in that the policy may not cover.
+
+Apply the same evidence rule: file, line, and one sentence from "attacker does X" to "attacker gets
+Y". If the repository has no SQL at all for tables the app reads from the browser, you cannot know
+whether RLS is on: say so under **Not checked** and offer the live check (third mode).
 
 ### 4. Report
 

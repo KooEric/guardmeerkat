@@ -842,5 +842,31 @@ class ReviewMapTests(unittest.TestCase):
         self.assertEqual(m["publications"][0]["table"], "notes")
 
 
+class AgentMeasurementMissTests(unittest.TestCase):
+    """Two things the agent caught and the scanner did not (benchmark run 8)."""
+
+    def test_webhook_named_only_by_its_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "app/api/stripe/webhook/route.ts",
+                  "import { admin } from '@/lib/admin'\nexport async function POST(req: Request) {\n  const event = await req.json()\n"
+                  "  if (event.type === 'checkout.session.completed') {\n"
+                  "    await admin.from('orders').update({ status: 'paid' }).eq('id', event.data.object.metadata.order_id)\n  }\n"
+                  "  return Response.json({ received: true })\n}\n")
+            _, rep = run(root)
+            self.assertIn("PF007", [f["rule"] for f in rep["findings"]])
+
+    def test_service_role_key_under_another_name_in_a_client_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            write(root, "package.json", '{"dependencies": {"next": "15.0.0", "@supabase/supabase-js": "2.0.0"}}')
+            write(root, "src/app/lib/supabase-browser.ts",
+                  "'use client';\nimport { createClient } from '@supabase/supabase-js';\n"
+                  "import { APP_URL, APP_SERVICE_ROLE_KEY } from './keys';\n"
+                  "export const supabase = createClient(APP_URL, APP_SERVICE_ROLE_KEY);\n")
+            _, rep = run(root)
+            self.assertIn("PF009", [f["rule"] for f in rep["findings"]])
+
+
 if __name__ == "__main__":
     unittest.main()

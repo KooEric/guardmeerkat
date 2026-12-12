@@ -26,7 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, asdict, field
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 
 SKIP_DIRS = {
     ".git", "node_modules", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".output",
@@ -326,7 +326,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         # that reads a non-public variable is the correct pattern, and was 14 of 14 false alarms.
         if client and not ex and re.search(r"^\s*[\"']use client[\"']", t, re.M):
             code_only = re.sub(r"//[^\n]*|/\*.*?\*/|[\"'`][^\"'`\n]{40,}[\"'`]", "", t, flags=re.S)
-            for m in re.finditer(r"SUPABASE_SERVICE_ROLE[A-Z_]*|service_role", code_only):
+            for m in re.finditer(r"\b\w*SERVICE_ROLE\w*|service_role|\bserviceRole\w*", code_only):
                 m = re.search(re.escape(m.group(0)), t)
                 add("PF009", "Supabase service_role referenced from client code", "critical", "needs_validation", rel,
                     line_of(t, m.start()),
@@ -382,7 +382,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         # a comment that says "signature is never checked" or "no rate limit" must not count as the check being there
         tcode = re.sub(r"(?m)(?<![:\"'`])//[^\n]*|^\s*#[^\n]*", "", re.sub(r"/\*.*?\*/", "", t, flags=re.S)) if low.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py")) else t
         # PF007: Stripe webhook without signature verification
-        if not ex and re.search(r"stripe", t, re.I) and re.search(r"webhook|checkout\.session\.completed|invoice\.paid|customer\.subscription", t, re.I) \
+        if not ex and (re.search(r"stripe", t, re.I) or re.search(r"stripe|webhook", low)) and re.search(r"webhook|checkout\.session\.completed|invoice\.paid|customer\.subscription", t + low, re.I) \
                 and re.search(r"(checkout\.session\.completed|payment_intent\.succeeded|invoice\.paid|customer\.subscription\.\w+)", t) \
                 and not re.search(r"constructEvent(Async)?|construct_event|verifyHeader|Webhook\.construct|ConstructEvent|stripe-signature|Stripe-Signature|STRIPE_WEBHOOK_SECRET", tcode):
             m = re.search(r"(checkout\.session\.completed|payment_intent\.succeeded|invoice\.paid|customer\.subscription\.\w+)", t)

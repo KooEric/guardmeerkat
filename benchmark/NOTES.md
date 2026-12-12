@@ -384,6 +384,11 @@ order); those were not verified, so nothing here says how often the agent is wro
 scanner number on these stripped copies (29) is not the 27 of 6c: comments and file names are gone
 and leads were counted per listed hole again.
 
+**Fed back into the scanner (0.6.0).** Two of the twelve were plain pattern gaps, now fixed with
+tests: a Stripe webhook whose file never says "stripe" (only its path does), and a service role key
+imported under another name into a `'use client'` file. Re-running the 400-repository sample
+changed no verdict and added no lead for either rule.
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

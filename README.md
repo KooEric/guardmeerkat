@@ -65,6 +65,12 @@ and a published [answer key](examples/tablemate/ANSWERS.md). Every finding names
 says what an attacker can do, and gives the fix. Likely problems that need a second look are listed
 apart from the ones that are certain, and things that are probably fine are one line each.
 
+**Scanner 29, agent 41, out of 42.** On seven intentionally vulnerable apps published by other
+security tools, with every answer, comment and hint stripped out, the scanner alone found 29 of
+the 42 listed holes. A fresh agent following this skill found 41; the last one exists only in git
+history, which the copies did not have. One run per app, graded by the author, and the guide was
+tuned on these apps: [the full method and its limits](benchmark/NOTES.md).
+
 **Why trust it:** it was tuned on 400 randomly drawn public Supabase projects with every NO-GO read
 by hand ([numbers and limits](#tested-on-real-repositories)), and it is scored against apps whose
 holes are known in advance: our own demo, and the intentionally vulnerable apps that other security
@@ -321,8 +327,10 @@ launch-day mistakes were found", not "this app is secure".
 - **The scanner finds shapes, not meaning.** On other tools' planted holes it finds 27 of 42. The 15 it
   misses are mostly logic: a transfer that trusts the sender id in the request, a team policy that forgets
   the team, an AI tool acting on an id the model chose, stored XSS. The agent's reading pass and its
-  review map are aimed at exactly these. The map points at most of them, but how many an agent then
-  confirms has not been measured yet, so treat it as a second pair of eyes and not a guarantee.
+  review map are aimed at exactly these: in one measured run an agent following the skill found 41 of
+  the 42 (benchmark/NOTES.md, run 8). That was one run on small apps the guide was tuned on, and what
+  the agent reports beyond the lists was not verified, so treat it as a strong second pair of eyes and
+  not a guarantee.
 - **No dependency audit.** Pair it with `osv-scanner`, and with `gitleaks` for a deeper secret sweep.
 - **One reviewer** checked the benchmark results, by reading code only.
 

@@ -344,6 +344,46 @@ trust, who can write those tables), each with a question number from SKILL.md st
   Median 2 doors per repository, 0 with something to ask; at the 90th percentile 7 doors with a
   question. Policies that repeat a question already listed are collapsed into one line.
 
+## Run 8 (2026-12-13): does an agent with the skill find what the scanner misses?
+
+The first measurement of the whole skill, not only the scanner. Seven of the answer-key apps of 6c
+(42 listed holes) plus one more whose list is loose were copied with everything that gives the
+answer away removed: READMEs and other docs, answer files, tests and proof scripts, fixed twins,
+git history, **every comment** in code and SQL, and words such as "vulnerable" in file names,
+page text and package names. Eight fresh agents, one per app, were given only the copy and the
+skill folder, and the instruction to do the app check as SKILL.md says (scan, verify, read with
+the review map, report). They were not told the apps were built to be vulnerable, had no network,
+and could not see this repository's notes. One run per app.
+
+| On the same 42 holes, same copies | Found |
+|---|---|
+| Scanner alone (leads of medium or higher) | 29 |
+| Agent following the skill | **41** |
+
+- The 12 the agent added: an AI support tool acting on an order id chosen by the model, a team
+  policy not tied to the row, self-service membership as owner, a `security definer` function that
+  returns one number about any invoice, an order total stored from the request, stored XSS, a full
+  payment event in logs, an admin check done only in the browser, an API route that trusts
+  `teamId`, a service role key in a browser client that the scanner's patterns did not match, a
+  Realtime-published table the scanner only noted, and a webhook with no signature check that the
+  scanner missed once its comments were gone.
+- The one miss: a key that exists only in git history. The copies had no history, so it could not
+  be found here; `scan.py --history` is the tool for it.
+- On the eighth app, the one precise hole on its list (a transfer that trusts `from_user_id`) was
+  found by the agent and not by the scanner.
+- Agents rejected scanner leads as well: public catalogue tables and a wildcard CORS header on a
+  function that uses no cookies were listed under "checked and fine".
+
+**Limits.** One run per app, and agents vary from run to run. Graded by one person, the author,
+against each app's own list; an item counted when the report named the same place and the same
+attack. The apps are small (7 to 78 files); a large codebase will be harder. The review map and
+the eight questions were written after reading these same apps (run 7), so the agents were fresh
+but the guide was not: this is not an out-of-sample number. The agents also reported about a dozen
+problems that are on no list (for example a PATCH route that writes the whole request body to any
+order); those were not verified, so nothing here says how often the agent is wrong. And the
+scanner number on these stripped copies (29) is not the 27 of 6c: comments and file names are gone
+and leads were counted per listed hole again.
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

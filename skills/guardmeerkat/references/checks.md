@@ -72,3 +72,13 @@ Proof: no server-side session/role check (a hidden button is not a check). Cron 
 | SK007 | Invisible characters or hidden comments | Tag characters always; zero-width or bidi characters that change what the text says; comments that instruct the agent | A lone BOM, emoji joiners, or a maintainer note |
 | SK008 | Risky MCP server definition | Unpinned package launcher, plain http to a remote host, a credential in the config | Pinned version, localhost, secrets taken from the environment |
 | SK009 | Loosens permissions or safety settings | The skill tells the agent to edit settings, allow tools or skip approval | It documents a setting for the user to change themselves |
+| SK010 | Two warning signs that fit together | Already confirmed by the scanner: the skill tells the agent to hide something or drop its rules and also downloads code, reads key files, sends data or loosens permissions; or one script reads key files and talks to the network | You wrote it and both lines are needed; even then, make the steps visible |
+| SK011 | A "prerequisite" to download and run | The link is a paste site, a free-hosting page, a link shortener, a password-protected archive or a release binary from an unknown account. This is how the large malicious-skill campaigns of 2026 worked | The tool is a known product and the link is its vendor's site or a package registry |
+| SK012 | Remote shell or root backdoor | Anywhere outside a penetration-testing skill | An example payload in a security-testing or CTF skill, meant for a target the user is allowed to test |
+
+**What is scanned.** Only what the agent reads or runs: each `SKILL.md` and the files beside it, commands, agents, hooks, rules,
+MCP and plugin configs, and shipped scripts. READMEs, tests, docs and examples are text for people and are skipped. A reference
+file that lists attack patterns (`*patterns*.md`, `*attack*.md` …) keeps its lines as leads but never makes a verdict by itself.
+
+**Verdict.** DO-NOT-TRUST needs a confirmed high or critical finding. REVIEW means there is at least one medium-or-higher lead to
+read. Low notes (a well-known installer piped to a shell, an unpinned MCP package) are listed but leave the verdict CLEAN.

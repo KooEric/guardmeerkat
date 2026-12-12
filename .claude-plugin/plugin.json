@@ -2,7 +2,7 @@
   "name": "guardmeerkat",
   "displayName": "Guardmeerkat",
   "description": "Pre-launch security check for AI-built apps: leaked keys, open Supabase/Firebase data, unverified Stripe webhooks, LLM bill abuse. Verified findings only, GO / NO-GO verdict.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "author": { "name": "KooEric", "url": "https://github.com/KooEric" },
   "homepage": "https://github.com/KooEric/guardmeerkat",
   "repository": "https://github.com/KooEric/guardmeerkat",

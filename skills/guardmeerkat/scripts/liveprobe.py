@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, asdict
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 UA = "guardmeerkat-liveprobe/" + VERSION
 TIMEOUT = 15
 MAX_JS = 25

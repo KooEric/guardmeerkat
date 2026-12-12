@@ -35,4 +35,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: KooEric/guardmeerkat@v0.5.0
+      - uses: KooEric/guardmeerkat@v0.5.1

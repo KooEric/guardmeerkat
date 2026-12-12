@@ -256,7 +256,7 @@ python3 skills/guardmeerkat/scripts/watch.py     # scan what changed since the l
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }            # full history, for the deleted-secrets check
-- uses: KooEric/guardmeerkat@v0.5.0
+- uses: KooEric/guardmeerkat@v0.5.1
   with: { history: "true", sarif: guardmeerkat.sarif }
 - uses: github/codeql-action/upload-sarif@v3   # optional: show findings in the Security tab
   if: always()
@@ -274,7 +274,7 @@ The report also appears on the run's summary page. Save the workflow as `.github
 ```yaml
 repos:
   - repo: https://github.com/KooEric/guardmeerkat
-    rev: v0.5.0
+    rev: v0.5.1
     hooks: [{ id: guardmeerkat }]
 ```
 

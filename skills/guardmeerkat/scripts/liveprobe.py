@@ -207,18 +207,24 @@ class Probe:
         if len(tables) > MAX_TABLES:
             self.notes.append(f"only the first {MAX_TABLES} of {len(tables)} tables were checked")
         host = urllib.parse.urlsplit(url).netloc
-        self.checked.append(f"{min(len(tables), MAX_TABLES)} Supabase table(s) for rows an anonymous visitor can read")
+        tally = {"readable": [], "refused": [], "no rows visible": [], "not found": [], "other": []}
+        checked_at = len(self.checked)
+        self.checked.append("")  # filled in below, once every table has answered
         for tbl in tables[:MAX_TABLES]:
             st, h, body = self.get(f"{url}/rest/v1/{urllib.parse.quote(tbl)}?select=*&limit=1",
                                    {**hdr, "Prefer": "count=exact", "Range": "0-0"}, limit=200_000)
             if st not in (200, 206):
+                tally["not found" if st == 404 else "refused" if st in (401, 403) else "other"].append(tbl)
                 continue
             try:
                 rows = json.loads(body)
             except ValueError:
+                tally["other"].append(tbl)
                 continue
             if not isinstance(rows, list) or not rows:
-                continue  # RLS on (or empty): nothing visible to anonymous visitors
+                tally["no rows visible"].append(tbl)  # RLS on (or empty): nothing visible to anonymous visitors
+                continue
+            tally["readable"].append(tbl)
             cols = sorted(rows[0].keys()) if isinstance(rows[0], dict) else []
             total = (h.get("Content-Range") or h.get("content-range") or "").split("/")[-1]
             total = total if total.isdigit() else "at least 1"
@@ -238,6 +244,14 @@ class Probe:
                          f"{host}/rest/v1/{tbl}", f"columns: {', '.join(cols[:20])}",
                          "Fine if this is public content (posts, products). A leak if it is per-user data.",
                          "If it is not meant to be public, enable RLS and add policies.")
+
+        n = min(len(tables), MAX_TABLES)
+        parts = [f"{len(v)} {k}" for k, v in tally.items() if v]
+        self.checked[checked_at] = f"{n} Supabase table(s) for rows an anonymous visitor can read: " + ", ".join(parts)
+        if tally["not found"]:
+            self.notes.append("not found in this project (not created yet, or not exposed to the Data API): " + ", ".join(tally["not found"][:12]))
+        if len(tally["not found"]) == n:
+            self.notes.append("none of the tables exist here, so this run says nothing about your data: check the project URL or the table names")
 
     def check_firebase(self, texts: dict[str, str]):
         blob = "\n".join(texts.values())

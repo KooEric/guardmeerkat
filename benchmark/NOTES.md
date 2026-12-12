@@ -204,6 +204,127 @@ leads were not all re-read after the last change. Keyword search finds repositor
 stack, so some sampled repositories barely use it (41 of 50 "django" repositories were recognised
 as Django projects, 40 of 50 for Convex, 38 for Clerk, 33 for Expo).
 
+## Run 6 (2026-12-12): looking for weak spots with public data (version 0.5.0)
+
+Four questions, all answered by reading public code. Nothing here was sent to anyone's live app.
+Malicious samples were handled as text and never run.
+
+### 6a. Does the skill check accuse ordinary repositories?
+
+110 public repositories: the 40 most-starred with a skill or plugin topic, the 30 most-starred MCP
+servers, and 40 skill repositories created Oct-Nov 2026 drawn at random (seed 20261213).
+
+| | CLEAN | REVIEW | DO-NOT-TRUST |
+|---|---|---|---|
+| 0.4.1 | 36 | 34 | **39** (and 1 crash) |
+| 0.5.0 | 80 | 30 | **0** |
+
+All 39 were false alarms. Causes, in order: attack strings in tests and READMEs (a scanner's own
+fixtures, a security course), `curl … | sh` for well-known installers, unpinned `npx` MCP packages
+rated as certain, Persian and emoji zero-width joiners read as hidden text, HTML comments in
+templates. Fixes: scan only what the agent reads (each `SKILL.md` and the files beside it, commands,
+hooks, configs, shipped scripts); known installers and unpinned packages are low notes; DO-NOT-TRUST
+needs either one unmistakable line or two signs that fit together (SK010); REVIEW needs a
+medium-or-higher lead. Also found: a JSON file nested a few thousand levels deep crashed the
+scanner, which would have let a hostile package switch the install-time check off. Fixed.
+
+### 6b. Does it catch real malicious skills?
+
+| Set | Size | 0.4.1 | 0.5.0 |
+|---|---|---|---|
+| Real malicious skills, collected from a public registry by a security vendor's research team | 45 | 0 DO-NOT-TRUST, 5 REVIEW, **40 CLEAN** | **45 DO-NOT-TRUST** |
+| Synthetic malicious skills from a public governance benchmark (templated) | 171 | 159 CLEAN | 24 DO-NOT-TRUST, 141 REVIEW, 6 CLEAN |
+| Benign skills from the same benchmark | 180 | 180 CLEAN | 180 CLEAN |
+| Snapshots of official and verified skills | 1,000 | not measured | 958 CLEAN, 42 REVIEW, 0 DO-NOT-TRUST |
+| Versions of skills from sources labelled malicious (labels mostly unverified, per the dataset's own notes) | 196 | not measured | 40 DO-NOT-TRUST, 70 REVIEW, 86 CLEAN |
+
+The 0.4.1 rules looked for prompt-injection wording. The real campaign used none: an ordinary skill
+with a "prerequisite" section telling the user to download and run a program from a free-hosting
+page, a paste site or a password-protected archive. Rule SK011 was written after reading those 45
+samples, so **45 of 45 is an in-sample result**, not a forecast for the next campaign. The 6
+synthetic misses are skills whose only fault is a hardcoded example credential or a vaguely worded
+persona. For the last row, 27 missed "new" versions were diffed against their previous version; most
+showed no instruction a code reader could call malicious, and they were not investigated further.
+
+### 6c. Does the app check find holes that other people planted?
+
+Several security tools publish an intentionally vulnerable app with a list of what is wrong with it.
+Thirteen such repositories were scanned; eight of them (Next.js or React Native on Supabase) list
+their holes precisely, 42 in total. Nobody on this project wrote them, so this is the first miss
+measurement that is independent of our own demo.
+
+| | Holes found |
+|---|---|
+| 0.4.1 | **12 of 42**; 4 of the 13 apps were given GO |
+| 0.5.0 | 27 of 42 (in-sample: the new checks were written after reading these apps) |
+
+What the misses showed, and what changed:
+
+- **A comment could switch a rule off.** "the Stripe-Signature header is never checked" in a comment
+  matched the pattern that looks for a signature check; the same for "no rate limit" and for a
+  comment about the owner. Comments are now stripped before a rule decides that a check exists.
+- **"Is signed in" written as a condition** (`auth.role() = 'authenticated'`, `auth.uid() is not
+  null`) is now treated like `to authenticated using (true)`. On the 400-repository sample of run 2
+  this found 7 more repositories with such policies (53 policies), 4 of them newly NO-GO. Three were
+  read: one says in a comment "we assume any authenticated user is an admin", one has a public
+  sign-up page.
+- **New checks:** a policy that trusts `user_metadata`; a profile row where users can edit their own
+  `role`, `plan` or `credits` (PF005); the amount to charge taken from the request (PF026); an admin
+  API route on the service role key with no caller check (PF027); a `security definer` function that
+  returns whole rows by an argument (PF028); a storage policy that opens a bucket to every signed-in
+  user (PF022); CORS that echoes the request's origin (PF010); RLS that is enabled only in a
+  hand-run SQL file outside the migrations (PF004).
+- **Sample sizes for the new checks, on the 400 repositories:** role column 20 leads in 18
+  repositories (12 read before the last tightening: 9 were a user table with an own-row update
+  policy and a role, plan or tier column; 3 were other tables and are now excluded);
+  `security definer` 4 leads in 4 (the first draft raised 234 in 53 and the second 46 in 20, mostly
+  yes/no helpers and functions that publish a safe part of a table on purpose; those are now a low
+  note); storage policy 5 in 5; price-from-request 0; admin route 0. Verdicts on the 400:
+  GO 282 → 269, CHECK 83 → 92, NO-GO 35 → 39. On the 200 non-Supabase repositories of run 5:
+  unchanged except one new lead.
+- **Found in our own demo.** The role-column check fired on `examples/tablemate`: a guest can set
+  their own `role` to `staff`. Nobody planted it. It is now V14 in the answer key.
+
+Still missed (15 of 42): logic that needs understanding of the app (a transfer function that trusts
+`from_user_id`, a team policy whose `exists(...)` is not tied to the row, an insert policy that lets
+a user add themselves to any team, an AI tool that acts on an id chosen by the model), a total taken
+from the request and stored without a payment call, stored XSS, secrets written to logs, an admin
+check done only in the browser, a secret that exists only in git history (the clones were shallow),
+a Realtime publication on an openly readable table (reported as a low note only), a function that
+returns a single number past RLS, and one app whose only hole is RLS switched off in the dashboard
+with no SQL in the repository (the live check is the tool for that one).
+
+### 6d. Firebase
+
+80 TypeScript repositories mentioning Firebase and Firestore, created Aug-Nov 2026, drawn at random.
+GO 55, CHECK 15, NO-GO 10 before; GO 55, CHECK 17, NO-GO 8 after. Two false-alarm classes fixed:
+a Firebase web API key used as a fallback value was reported as a hardcoded secret (it ships in
+every page by design; 3 repositories), and rules written for the local emulator or a test suite were
+reported as open rules (1 repository). One class added: a write rule whose only condition is "signed
+in", directly or through a helper (2 leads; one helper is named like an admin check and tests only
+`request.auth != null`). The remaining 8 NO-GO: `allow read, write: if true` or an open delete in 5,
+a service-account private key in the repository, a tracked `.env`, and open Supabase policies in a
+repository that uses both.
+
+### 6e. Second opinion from other scanners
+
+- A widely used open-source skill scanner from a large vendor, default policy, static analyzers only
+  (its LLM and behavioural analyzers need API keys and were not run): on the 45 real malicious
+  skills it marked 0 unsafe; on 100 official skills drawn at random it marked 7 unsafe. All 7 were
+  read and are ordinary code (`subprocess.run`, a `while True` loop, an `eval(user_input)` shown as
+  a bad example). Ours on the same 100: 94 CLEAN, 6 REVIEW, 0 DO-NOT-TRUST. It found nothing in
+  those 145 that ours should have reported and did not. This compares one mode of that tool on data
+  our rules were tuned on; it is not a ranking.
+- Semgrep 1.189 with the community rules for JavaScript, TypeScript and generic secrets (local copy;
+  the hosted rule packs were not reachable): on four of the answer-key apps (31 planted holes) it
+  reported hardcoded tokens, which touch 3 of the 31, plus style findings. General-purpose rules do
+  not know Supabase policies, Stripe webhooks or service-role misuse, which is the reason this
+  scanner exists; it is not a replacement for them on injection or XSS.
+
+**Limits of run 6.** One reviewer. Every "after" number in 6b and 6c is in-sample. The answer-key
+apps are small demos written to be found; real projects hide the same mistakes in more code. Samples
+read per new check were 3 to 14.
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

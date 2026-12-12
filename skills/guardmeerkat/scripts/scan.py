@@ -26,7 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, asdict, field
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 SKIP_DIRS = {
     ".git", "node_modules", "dist", "build", ".next", ".nuxt", ".svelte-kit", ".output",
@@ -335,7 +335,19 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 break
 
         # PF006: open Firebase rules
-        if not ex and (low.endswith(("firestore.rules", "storage.rules")) or os.path.basename(low) in ("firestore.rules", "storage.rules")):
+        fb_test = re.search(r"(?:^|/)(?:emulators?|conformance|tests?|__tests__|fixtures?|e2e|mocks?)(?:/|$)", low) is not None  # rules for a local emulator or a test suite
+        if not ex and not fb_test and (low.endswith(("firestore.rules", "storage.rules")) or os.path.basename(low) in ("firestore.rules", "storage.rules")):
+            # "any signed-in user": the Firebase twin of the Supabase `to authenticated using (true)` policy
+            helpers = set(re.findall(r"function\s+(\w+)\s*\(\s*\)\s*\{\s*return\s+request\.auth(?:\.uid)?\s*!=\s*null\s*;?\s*\}", t))
+            cond = r"(?:request\.auth(?:\.uid)?\s*!=\s*null" + "".join("|" + re.escape(h) + r"\(\)" for h in sorted(helpers)) + ")"
+            for m in re.finditer(r"allow\s+([a-z,\s]+?)\s*:\s*if\s+" + cond + r"\s*;", t):
+                ops = {o.strip() for o in m.group(1).split(",")}
+                if ops & {"write", "update", "delete"}:
+                    before = t[:m.start()]
+                    path = (re.findall(r"match\s+(/[^\s{]*(?:\{[^}]*\}[^\s{]*)*)\s*\{", before) or ["?"])[-1]
+                    add("PF006", f"Firebase rule lets any signed-in user change or delete `{path}`", "high", "needs_validation", rel, line_of(t, m.start()),
+                        "Anyone can create an account, so this protects the data only from people who have not signed up. Fine for a shared board; a hole for per-user data.",
+                        "Add ownership, e.g. `&& request.auth.uid == resource.data.ownerId`, or restrict to an admin claim.")
             for m in re.finditer(r"allow\s+(?:read|write|read\s*,\s*write|write\s*,\s*read|get|list|create|update|delete)[^;]*?(?::\s*if\s+true\s*;|;)", t):
                 frag = m.group(0)
                 if ":" in frag and not re.search(r":\s*if\s+true\s*;$", frag):
@@ -358,7 +370,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     line_of(t, m.start()),
                     "Test-mode rules let anyone read and write the whole database until the date passes.",
                     "Replace with auth- and ownership-based rules before launch.")
-        if not ex and os.path.basename(low) == "database.rules.json":
+        if not ex and not fb_test and os.path.basename(low) == "database.rules.json":
             for m in re.finditer(r"\"\.(read|write)\"\s*:\s*(true|\"true\")", t):
                 add("PF006", "Realtime Database rule open to everyone", "critical", "confirmed", rel, line_of(t, m.start()),
                     "Anyone can read/write this path.", "Use `auth != null && auth.uid === $uid` style rules.")
@@ -367,10 +379,12 @@ def scan(root: str) -> tuple[list[Finding], dict]:
         if low.endswith(".sql"):
             pass  # handled below across all migrations together
 
+        # a comment that says "signature is never checked" or "no rate limit" must not count as the check being there
+        tcode = re.sub(r"(?m)(?<![:\"'`])//[^\n]*|^\s*#[^\n]*", "", re.sub(r"/\*.*?\*/", "", t, flags=re.S)) if low.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py")) else t
         # PF007: Stripe webhook without signature verification
         if not ex and re.search(r"stripe", t, re.I) and re.search(r"webhook|checkout\.session\.completed|invoice\.paid|customer\.subscription", t, re.I) \
                 and re.search(r"(checkout\.session\.completed|payment_intent\.succeeded|invoice\.paid|customer\.subscription\.\w+)", t) \
-                and not re.search(r"constructEvent(Async)?|construct_event|verifyHeader|Webhook\.construct|ConstructEvent|stripe-signature|Stripe-Signature|STRIPE_WEBHOOK_SECRET", t):
+                and not re.search(r"constructEvent(Async)?|construct_event|verifyHeader|Webhook\.construct|ConstructEvent|stripe-signature|Stripe-Signature|STRIPE_WEBHOOK_SECRET", tcode):
             m = re.search(r"(checkout\.session\.completed|payment_intent\.succeeded|invoice\.paid|customer\.subscription\.\w+)", t)
             add("PF007", "Stripe webhook handled without signature verification", "critical", "needs_validation", rel,
                 line_of(t, m.start()),
@@ -416,6 +430,8 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     continue
                 if _entropy(val) < 3.5:
                     continue
+                if val.startswith("AIza") and (re.search(r"(?i)firebase", name) or re.search(r"authDomain|messagingSenderId|storageBucket", t[max(0, m.start() - 400):m.end() + 400])):
+                    continue  # a Firebase web API key identifies the project and ships in every page; rules protect the data, not this key
                 jm = JWT_RE.search(val)
                 if jm and (b64json(jm.group(1)).get("iss") == "supabase-demo" or b64json(jm.group(1)).get("role") == "anon"):
                     continue  # the local-development demo key, or a public anon key
@@ -507,6 +523,29 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                     "Any website can make logged-in requests to your API on behalf of your users.",
                     "Allow-list your own origins explicitly.")
 
+        if not ex and re.search(r"Allow-Credentials['\"]?\s*[,:]\s*['\"]?true", tcode, re.I) and not any(f.rule == "PF010" and f.file == rel for f in findings):
+            m = re.search(r"Allow-Origin['\"]?\s*[,:]\s*(?:origin|reqOrigin|requestOrigin)\b", tcode)
+            if m and re.search(r"headers\.get\(\s*['\"]origin['\"]\s*\)|headers\.origin\b|headers\[['\"]origin['\"]\]", tcode, re.I) \
+                    and not re.search(r"includes\(\s*(?:req)?[oO]rigin|\.has\(\s*origin|allowed|allowlist|whitelist|ALLOWED|origin\s*===?\s*|endsWith\(|\.test\(\s*origin", tcode):
+                m = re.search(re.escape(m.group(0)), t) or m
+                add("PF010", "CORS reflects any origin with credentials", "high", "needs_validation", rel, line_of(t, m.start()),
+                    "The response copies whatever Origin the request sent and allows cookies, so any website can make logged-in requests to your API on behalf of your users.",
+                    "Compare the origin with a fixed list of your own sites before echoing it.")
+
+        # PF026: the browser tells the server what to charge
+        if not ex and not client and low.endswith((".ts", ".tsx", ".js", ".mjs")) and re.search(r"unit_amount|paymentIntents\.create|payment_intents", tcode):
+            from_body = set()
+            for bm in re.finditer(r"(?:const|let|var)\s*\{([^}]{1,400})\}\s*=\s*(?:await\s+)?(?:\w+\.json\(\)|\w+\.body\b|body\b|payload\b|\w+\.formData\(\))", tcode):
+                from_body.update(x.split(":")[-1].split("=")[0].strip() for x in bm.group(1).split(","))
+            from_body = {x for x in from_body if re.fullmatch(r"[A-Za-z_]\w*", x or "")}
+            m = re.search(r"\b(?:unit_amount|amount)\s*:\s*(?:Math\.\w+\(\s*)?(?:Number\(\s*)?(?:(?:body|payload|data|input)\.(\w*(?:amount|price|total|cost)\w*)|([A-Za-z_]\w*))", tcode, re.I)
+            name = (m.group(1) or m.group(2)) if m else None
+            if m and (m.group(1) or name in from_body) and not re.search(r"donat|tip|pay.?what|custom.?amount|top.?up|gift", t, re.I):
+                m2 = re.search(re.escape(m.group(0)), t) or m
+                add("PF026", f"The amount to charge (`{name}`) comes from the request", "high", "needs_validation", rel, line_of(t, m2.start()),
+                    "The buyer's browser tells your server the price, so a changed request buys the item for one cent.",
+                    "Send only the product id and quantity; look the price up on the server (your table or a Stripe Price id).")
+
         # PF013: unauthenticated AI endpoint (billing abuse)
         is_route = re.search(r"(^|/)(api|routes|functions|server)/|route\.(t|j)s$|supabase/functions/", low) and not client
         defines_handler = re.search(r"export\s+(?:async\s+)?function\s+(?:POST|GET|PUT|PATCH)\b|export\s+const\s+(?:POST|GET)\b|export\s+default\s+(?:async\s+)?function|"
@@ -514,13 +553,13 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                                     r"NextApiRequest|RequestHandler|onRequest(?:Post|Get)?\b", t)
         global_guard = re.search(r"\.use\s*\(\s*[\"'`][^\"'`]*[\"'`]\s*,\s*\w*(?:auth|access|guard|jwt|admin|session)\w*", t, re.I)
         guard_import = re.search(r"from\s+[\"'][^\"']*(?:auth|guard|session|limit|protect)[^\"']*[\"']|require\([\"'][^\"']*(?:auth|guard|session|limit)[^\"']*[\"']\)", t, re.I)
-        own_check = re.search(r"\bsession\b|authorization|x-api-key|CRON_SECRET|api[_-]?key\s*[!=]==?|bearer", t, re.I)
+        own_check = re.search(r"\bsession\b|authorization|x-api-key|CRON_SECRET|api[_-]?key\s*[!=]==?|bearer", tcode, re.I)
         if is_route and defines_handler and not global_guard and not guard_import and not own_check and not ex and "/_lib/" not in low \
                 and re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I):
             if not re.search(r"getUser|getSession|auth\(\)|currentUser|getServerSession|verifyIdToken|requireAuth|isAuthenticated|"
                              r"clerk|jwt\.verify|jwtVerify|Authorization|withAuth|session\.user|auth\.uid|@login_required|Depends\(|"
-                             r"\b(?:get|require|check|verify|validate|ensure)\w*(?:User|Profile|Session|Auth|Token|ApiKey)\w*\(", t) \
-                    and not re.search(r"rate.?limit|limiter|Ratelimit|upstash|throttle|turnstile|recaptcha|hcaptcha", t, re.I):
+                             r"\b(?:get|require|check|verify|validate|ensure)\w*(?:User|Profile|Session|Auth|Token|ApiKey)\w*\(", tcode) \
+                    and not re.search(r"rate.?limit|limiter|Ratelimit|upstash|throttle|turnstile|recaptcha|hcaptcha", tcode, re.I):
                 m = re.search(r"openai|anthropic|generativeai|groq|chat\.completions|messages\.create|generateText|streamText", t, re.I)
                 add("PF013", "AI endpoint with no auth and no rate limit", "high", "needs_validation", rel, line_of(t, m.start()),
                     "Anyone can script this endpoint and spend your LLM budget (the #1 surprise bill for AI apps).",
@@ -535,6 +574,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     has_supabase_dir = any(r.startswith("supabase/") or "/supabase/" in r for r in sql)
     created: dict[str, tuple[str, int]] = {}
     rls_on: set[str] = set()
+    rls_on_elsewhere: dict[str, str] = {}  # enabled only by a hand-run file outside supabase/: nothing shows it was applied
     bulk_rls = False
     grant_all = False
     # with sign-up switched off in supabase/config.toml, "any signed-in user" means invited staff only
@@ -554,6 +594,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
     table_cols: dict[str, set[str]] = {}
     dropped: list[tuple[str, str, str, int]] = []
     policy_leads: list = []
+    policy_leads_own: list = []  # update policies scoped to the user's own row
     for rel, raw in sorted(sql.items()):
         # blank out comments but keep offsets so line numbers stay right
         t = re.sub(r"--[^\n]*", lambda m: " " * len(m.group(0)), raw)
@@ -571,7 +612,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
             if not _docs_sql(rel):
                 created.setdefault(m.group(2).lower(), (rel, line_of(t, m.start())))
         for m in re.finditer(r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s+enable\s+row\s+level\s+security", t, re.I):
-            rls_on.add(m.group(1).lower())
+            if rel.startswith("supabase/") or "/supabase/" in rel or not has_supabase_dir:
+                rls_on.add(m.group(1).lower())
+            else:
+                rls_on_elsewhere[m.group(1).lower()] = rel
         for m in re.finditer(r"grant\s+([^;]{1,200}?)\s+on\s+([^;]{1,400}?)\s+to\s+([^;]{1,200}?);", t, re.I | re.S):
             if not re.search(r"\b(anon|authenticated|public)\b", m.group(3), re.I) or re.fullmatch(r"\s*usage\s*", m.group(1), re.I):
                 continue
@@ -589,7 +633,10 @@ def scan(root: str) -> tuple[list[Finding], dict]:
             dropped_tables.append((m.group(1).lower(), rel, line_of(t, m.start())))
         for m in re.finditer(r"drop\s+policy\s+(?:if\s+exists\s+)?(\"[^\"]+\"|[A-Za-z0-9_]+)\s+on\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", t, re.I):
             dropped.append((m.group(1).strip('"').lower(), m.group(2).lower(), rel, m.start()))
+        undo_file = re.search(r"(?:^|/)(?:rollback|revert|undo|down)[^/]*\.sql$|\.down\.sql$", rel, re.I) is not None  # restores an old state; not what runs going forward
         for m in re.finditer(r"create\s+policy\s+[^;]*?;", t, re.I | re.S):
+            if undo_file:
+                break
             pol = m.group(0)
             head = re.match(r"create\s+policy\s+(\"[^\"]+\"|[A-Za-z0-9_]+)\s+on\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", pol, re.I)
             if head:
@@ -600,6 +647,21 @@ def scan(root: str) -> tuple[list[Finding], dict]:
 
             def lead(*a, _key=(pname, ptable, rel, m.start())):
                 policy_leads.append((_key, a))
+            if ptable and re.search(r"\bfor\s+(?:update|all)\b", pol, re.I) and re.search(r"auth\.uid\(\)", pol, re.I) \
+                    and not re.search(r"\bto\s+service_role\b", pol, re.I) and not re.search(r"\b(?:in|exists)\s*\(\s*select", pol, re.I):
+                policy_leads_own.append(((pname, ptable, rel, m.start()), (pol, line_of(t, m.start()))))
+            if re.search(r"user_metadata", pol, re.I) and not re.search(r"\bto\s+service_role\b", pol, re.I):
+                where = f" on `{ptable}`" if ptable else ""
+                add("PF005", f"RLS policy{where} trusts user_metadata, which every user can edit", "high", "confirmed", rel, line_of(t, m.start()),
+                    "Any signed-in user can write their own `user_metadata` from the browser (`supabase.auth.updateUser({ data: { role: 'admin' } })`), so a policy that reads a role from it lets anyone pass.",
+                    "Read the role from `app_metadata` (only the server can write it) or from a table the user cannot change.")
+            # "is signed in" written as a condition is the same as `to authenticated using (true)`
+            signed_in_only = r"(using|with\s+check)\s*\(\s*\(?\s*(?:auth\.role\(\)\s*=\s*'authenticated'|\(?\s*(?:select\s+)?auth\.uid\(\)\s*\)?\s+is\s+not\s+null)\s*\)?\s*\)"
+            any_user_cond = re.search(signed_in_only, pol, re.I) is not None
+            if any_user_cond:
+                pol = re.sub(signed_in_only, lambda mm: mm.group(1) + " (true)", pol, flags=re.I)
+                if not re.search(r"\bto\s+[A-Za-z0-9_\", ]+?\s+(?:using|with)\b", pol, re.I):
+                    pol = re.sub(r"\b(using|with\s+check)\s*\(\s*true\s*\)", r"to authenticated \1 (true)", pol, count=1, flags=re.I)
             if re.search(r"(using|with\s+check)\s*\(\s*true\s*\)", pol, re.I):
                 cmd = re.search(r"\bfor\s+(all|select|insert|update|delete)\b", pol, re.I)
                 cmd = cmd.group(1).lower() if cmd else "all"
@@ -607,7 +669,7 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 roles = [x.strip(' "').lower() for x in role_m.group(1).split(",")] if role_m else []
                 if roles and not any(x in ("anon", "public", "authenticated") for x in roles):
                     continue  # service_role or a custom database role: not reachable with the browser keys
-                to_anon = not roles or any(x in ("anon", "public") for x in roles)
+                to_anon = (not roles or any(x in ("anon", "public") for x in roles)) and not any_user_cond
                 form_like = bool(PUBLIC_FORM.search(ptable))
                 sensitive = bool(SENSITIVE_TABLE.search(ptable)) and not form_like
                 if cmd == "insert":
@@ -703,14 +765,15 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                      or re.search(r"(^|/)(route|actions?)\.(ts|js)$", low) or re.search(r"^\s*[\"']use server[\"']", t, re.M))
         if not serverish or re.search(r"webhook|cron|seed|migrat|script", low):
             continue
-        if not re.search(r"SERVICE_ROLE|service_role|serviceRole|supabaseAdmin|adminClient|createAdminClient|\badmin\s*\.\s*from\(|/admin(\.ts)?[\"']", t):
+        if not re.search(r"SERVICE_ROLE|service_role|serviceRole|ServiceRole|supabaseAdmin|adminClient|createAdminClient|createServiceClient|\badmin\s*\.\s*from\(|/admin(\.ts)?[\"']", t):
             continue
         if not re.search(r"req(uest)?\.json\(\)|\.body\b|searchParams|params\b|req\.query|formData\(\)", t):
             continue
-        if OWNER_CHECK.search(t) or re.search(r"constructEvent|signature|CRON_SECRET|x-[a-z-]*secret", t, re.I):
+        tc = re.sub(r"(?m)(?<![:\"'`])//[^\n]*", "", re.sub(r"/\*.*?\*/", "", t, flags=re.S))  # a comment about the owner is not a check
+        if OWNER_CHECK.search(tc) or re.search(r"constructEvent|signature|CRON_SECRET|x-[a-z-]*secret", tc, re.I):
             continue
         # Only where a visitor must sign in: an endpoint with no sign-in at all is public by design or another rule's job.
-        if not re.search(r"getUser\(|getSession\(|getServerSession|currentUser|getClaims|\bauth\(\)", t):
+        if not re.search(r"getUser\(|getSession\(|getServerSession|currentUser|getClaims|\bauth\(\)|\bget\w*User\w*\(|\brequire(?:User|Auth|Session)\w*\(|\bverify(?:Token|Jwt|JWT|Session)\w*\(", t):
             continue
         # An admin-only route may look rows up by id; so may code that also queries as the caller.
         if "/admin/" in "/" + low or re.search(r"(?:get|require|assert|is|check|verify)_?Admin|adminOnly|userClient|\bguard\(", t):
@@ -724,6 +787,110 @@ def scan(root: str) -> tuple[list[Finding], dict]:
             "Nothing in the file compares the row to the signed-in user, so changing the id may return or change someone else's row.",
             "Add the owner to the query, e.g. `.eq(\"user_id\", user.id)`, or query with the caller's own token so RLS applies.",
             evidence=f"{m.group(1)}: lookup by request id, no user/owner filter in this file")
+
+    # PF027: an "admin" API route that uses the service role key and never asks who is calling
+    mw = "\n".join(t for r, t in contents.items() if re.search(r"(^|/)(middleware|proxy)\.(ts|js)$", r.lower()))
+    for rel, t in contents.items():
+        low = rel.lower()
+        if is_example_file(rel) or not low.endswith((".ts", ".js", ".mjs")) or not re.search(r"(^|/)api/(?:.*/)?admin(/|\.)", low):
+            continue
+        tc = re.sub(r"(?m)(?<![:\"'`])//[^\n]*", "", re.sub(r"/\*.*?\*/", "", t, flags=re.S))
+        if not re.search(r"SERVICE_ROLE|service_role|serviceRole|ServiceRole|supabaseAdmin|adminClient|createAdminClient|createServiceClient", tc):
+            continue
+        if re.search(r"getUser|getSession|\bauth\(|currentUser|authorization|cookies\(|headers\(|\.headers\b|session|token|secret|verify|require[A-Z]\w*\(|guard|isAdmin|assert[A-Z]\w*\(|check[A-Z]\w*\(|apiKey|api_key|password", tc, re.I):
+            continue
+        if re.search(r"admin", mw, re.I) or re.search(r"matcher[^\n]{0,80}/api", mw):
+            continue  # a middleware may guard it
+        m = re.search(r"\.from\(\s*[\"'`]([A-Za-z0-9_]+)[\"'`]\s*\)", t)
+        if m:
+            add("PF027", f"Admin route reads or changes `{m.group(1)}` with the service role key and never checks the caller", "critical", "needs_validation", rel, line_of(t, m.start()),
+                "Nothing in this file, and no middleware, looks at who is calling. The service role key skips Row Level Security, so anyone who finds the URL gets what an admin gets.",
+                "Read the session at the top of the handler and return 401/403 unless the user is an admin (a role in `app_metadata` or your own table).")
+
+    # PF005: the update policy protects the row, not the column that decides what the user may do
+    PRIV_COL = re.compile(r"^(?:role|user_role|is_admin|admin|is_staff|is_superuser|plan|tier|subscription_tier|subscription_status|is_premium|is_pro|credits|balance|permissions)$")
+    all_sql = "\n".join(sql.values())
+    seen_tbl = set()
+    for (pname, ptable, rel, pos), a in policy_leads_own:
+        hot = sorted(c for c in table_cols.get(ptable, ()) if PRIV_COL.match(c))
+        if not hot or ptable in seen_tbl or not re.search(r"profile|user|account|member|customer|staff|employee|perfil|usuario", ptable) or re.search(r"message|chat|log|event|session", ptable):
+            continue  # `role` on a chat message is who spoke, not what the user may do
+        if any(d[0] == pname and d[1] == ptable and (d[2] > rel or (d[2] == rel and d[3] > pos)) for d in dropped):
+            continue
+        guard = (re.search(r"grant\s+update\s*\([^)]*\)\s*on\s+(?:table\s+)?(?:\"?public\"?\.)?\"?" + re.escape(ptable) + r"\b", all_sql, re.I)
+                 or re.search(r"revoke\s+(?:update|all)[^;]{0,80}\bon\s+(?:table\s+)?(?:\"?public\"?\.)?\"?" + re.escape(ptable) + r"\b", all_sql, re.I)
+                 or any(re.search(r"\b(?:new|old)\." + re.escape(c) + r"\b", all_sql, re.I) for c in hot)
+                 or any(re.search(r"\b" + re.escape(c) + r"\b", a[0], re.I) for c in hot))
+        if guard:
+            continue
+        seen_tbl.add(ptable)
+        add("PF005", f"Users can change their own `{hot[0]}` in `{ptable}`", "high", "needs_validation", rel, a[1],
+            f"The update policy checks which row a user may edit, not which columns. `{', '.join(hot)}` sits in the same row, so a signed-in user can set it from the browser "
+            f"(`supabase.from('{ptable}').update({{ {hot[0]}: ... }})`).",
+            f"Keep `{hot[0]}` out of reach: `revoke update on public.{ptable} from authenticated; grant update (name, avatar_url) on public.{ptable} to authenticated;`, "
+            "or move it to a table users cannot write, or reject the change in a trigger.")
+
+    # PF028: a SECURITY DEFINER function that returns or changes rows by an argument and never asks who is calling
+    pf28: dict = {}  # the last definition of a function wins
+    for rel, raw in sorted(sql.items()):
+        if re.search(r"(?:^|/)(?:rollback|revert|undo|down)[^/]*\.sql$|\.down\.sql$", rel, re.I) or (has_supabase_dir and not (rel.startswith("supabase/") or "/supabase/" in rel)):
+            continue
+        t = re.sub(r"--[^\n]*", lambda mm: " " * len(mm.group(0)), raw)
+        for m in re.finditer(r"create\s+(?:or\s+replace\s+)?function\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?\s*\(([^)]*)\)(.{0,400}?)\bas\s+(\$[A-Za-z_]*\$)(.*?)\4(.{0,200})", t, re.I | re.S):
+            fname, args, head, body, tail = m.group(1), m.group(2), m.group(3), m.group(5), m.group(6)
+            if not re.search(r"security\s+definer", head + tail, re.I) or re.search(r"returns\s+(?:event_)?trigger", head, re.I) or not args.strip():
+                continue
+            if re.search(r"token|secret|code|slug|key|hash|password", args, re.I):
+                continue  # the argument is itself the proof (a share link, an invite code)
+            if re.search(r"auth\.(?:uid|jwt|role|email)\s*\(|current_user|session_user|current_setting|raise\s+exception|request\.jwt|"
+                         r"\b\w*(?:require|assert|check|guard|ensure|authori[sz]e|permission|is_admin|is_staff|is_member|has_role|can_|exig|verific|valid)\w*\s*\(", body, re.I):
+                continue  # asks who is calling, directly or through a helper
+            rm = re.search(r"returns\s+(?:setof\s+)?(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", head, re.I)
+            rtype = rm.group(1).lower() if rm else ""
+            if not (rtype in created or rtype in ("table", "json", "jsonb", "record")):
+                continue  # helpers that answer yes/no or return one number are how policies are written
+            if not re.search(r"\bwhere\b[^;]{0,200}?=\s*(?:\$\d|" + "|".join(re.escape(a_.strip().split()[0]) for a_ in args.split(",") if a_.strip()) + r")\b", body, re.I | re.S):
+                continue  # no row picked by an argument
+            tm = re.search(r"\b(?:from|update|delete\s+from|into)\s+(?:\"?public\"?\.)?\"?([A-Za-z0-9_]+)\"?", body, re.I)
+            if not tm or tm.group(1).lower() not in created:
+                continue
+            if re.search(r"revoke\s+(?:all|execute)[^;]{0,60}on\s+function\s+(?:\"?public\"?\.)?\"?" + re.escape(fname) + r"\b[^;]*from\s+[^;]*\b(?:public|anon|authenticated)\b", all_sql, re.I) \
+                    and not re.search(r"grant\s+execute[^;]{0,60}on\s+function\s+(?:\"?public\"?\.)?\"?" + re.escape(fname) + r"\b[^;]*to\s+[^;]*\b(?:anon|authenticated)\b", all_sql, re.I):
+                continue
+            granted_fn = re.search(r"grant\s+execute[^;]{0,60}on\s+function\s+(?:\"?public\"?\.)?\"?" + re.escape(fname) + r"\b[^;]*to\s+[^;]*\b(?:anon|authenticated|public)\b", all_sql, re.I)
+            called = any(re.search(r"\.rpc\(\s*[\"'`]" + re.escape(fname) + r"[\"'`]", ct) for cr, ct in contents.items() if cr.lower().endswith((".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte", ".dart")))
+            if not granted_fn and not called:
+                continue  # nothing shows the browser can reach it
+            # Whole rows handed back are the clear case. A function that returns a few chosen columns or a
+            # count is often the right way to publish part of a private table, so it is only a note.
+            whole = rtype in created or re.search(r"select\s+(?:\w+\.)?\*\s+from", body, re.I) is not None
+            pf28[fname.lower()] = (whole, fname, tm.group(1), rel, line_of(t, m.start()))
+    for whole, fname, tbl, rel, ln in pf28.values():
+        add("PF028", f"Function `{fname}` " + (f"returns whole rows of `{tbl}` past Row Level Security and never checks the caller" if whole
+                                              else f"reads `{tbl}` past Row Level Security for any caller"),
+            "high" if whole else "low", "needs_validation", rel, ln,
+            "`security definer` runs with the owner's rights, so the table's policies do not apply inside it. The function takes an argument and nothing in its body looks at `auth.uid()`, "
+            "so anyone who can call it through the API gets rows that are not theirs." if whole else
+            "Fine when the function is how you publish a safe part of a private table (booked dates, a rating average). Check that the columns it returns are meant for every caller.",
+            f"Add the owner to the query (`and user_id = auth.uid()`), or make it `security invoker`, or `revoke execute on function public.{fname} from public, anon, authenticated`.")
+
+    # PF022: a storage policy that opens a whole bucket to every signed-in user
+    for rel, raw in sorted(sql.items()):
+        if re.search(r"(?:^|/)(?:rollback|revert|undo|down)[^/]*\.sql$|\.down\.sql$", rel, re.I):
+            continue
+        t = re.sub(r"--[^\n]*", lambda mm: " " * len(mm.group(0)), raw)
+        for m in re.finditer(r"create\s+policy\s+(\"[^\"]+\"|\w+)\s+on\s+storage\.objects\b([^;]*);", t, re.I | re.S):
+            pol = m.group(2)
+            if not re.search(r"\bfor\s+(?:select|all)\b", pol, re.I) or not re.search(r"\bto\s+authenticated\b", pol, re.I):
+                continue
+            um = re.search(r"using\s*\(\s*\(?\s*bucket_id\s*=\s*'([^']+)'\s*(?:::text)?\s*\)?\s*(?:and\s+\(?\s*(?:auth\.role\(\)\s*=\s*'authenticated'|auth\.uid\(\)\s+is\s+not\s+null)\s*\)?\s*)?\)", pol, re.I)
+            if not um or re.search(r"avatar|public|image|logo|asset|cover|thumb|media|product|banner|icon|photo|gallery", um.group(1), re.I):
+                continue
+            if any(d[0] == m.group(1).strip('"').lower() and d[1] == "objects" for d in dropped):
+                continue
+            add("PF022", f"Any signed-in user can read every file in storage bucket `{um.group(1)}`", "high", "needs_validation", rel, line_of(t, m.start()),
+                "The policy checks the bucket and that someone is signed in, not whose file it is. Anyone can sign up, then list and download other people's files.",
+                "Scope it to the owner's folder: `using (bucket_id = '" + um.group(1) + "' and (storage.foldername(name))[1] = auth.uid()::text)`.")
 
     # PF024: Supabase edge function that anyone can call
     for cfg in [r for r in contents if r.endswith("supabase/config.toml") and not is_example_file(r)]:
@@ -761,6 +928,11 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 # 30 Oct 2026) reach the Data API only through an explicit GRANT. Without one in
                 # the SQL we cannot tell from the repo alone whether the table is exposed.
                 exposed = grant_all or tbl in granted
+                if tbl in rls_on_elsewhere:
+                    add("PF004", f"Row Level Security for `{tbl}` is switched on only in `{rls_on_elsewhere[tbl]}`, not in a migration", "medium", "needs_validation", rel, ln,
+                        "The migrations create the table without RLS; a separate SQL file turns it on. If that file was not run on the live database, anyone holding the anon key can read and write the table.",
+                        "Move the `enable row level security` line and the policies into a migration, or confirm with the live check.")
+                    continue
                 add("PF004", f"Supabase table `{tbl}` has no Row Level Security",
                     "critical" if exposed else "high",
                     "confirmed" if in_sb and exposed else "needs_validation", rel, ln,

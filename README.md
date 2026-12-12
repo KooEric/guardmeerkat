@@ -106,10 +106,12 @@ The mistakes that actually get AI-built apps breached in their first week:
 |---|---|---|
 | 🔑 | API keys hardcoded or committed in `.env` (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role, …) | PF001, PF003 |
 | 🌐 | Secrets behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, which are public by definition | PF002 |
-| 🗄️ | Supabase tables without Row Level Security, and policies that say `using (true)` | PF004, PF005 |
+| 🗄️ | Supabase tables without Row Level Security, policies that say `using (true)` or only check "is signed in", policies that trust `user_metadata`, and profile rows where users can edit their own `role` | PF004, PF005 |
 | 🪣 | Supabase views that skip RLS, public storage buckets holding private files, edge functions anyone can call | PF022–PF024 |
 | 🪪 | Server code that fetches a row by an id from the request with the service role key and never checks the owner | PF025 |
-| 🔥 | Firebase rules left open or in test mode | PF006 |
+| 🚪 | Admin API routes that use the service role key and never look at who is calling; `security definer` functions that hand back whole rows to any caller | PF027, PF028 |
+| 🏷️ | Checkout code that takes the price from the browser | PF026 |
+| 🔥 | Firebase rules left open, in test mode, or writable by any signed-in user | PF006 |
 | 💳 | Stripe webhooks that never verify the signature | PF007 |
 | 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
 | 🧨 | Service-role keys reachable from client code, SQL built from strings, auth secrets with a default, open CORS, debug mode | PF009–PF014 |
@@ -155,6 +157,8 @@ One reviewer, code reading only. The method, the numbers and the limits are in
 ## Try it on an app with a known answer
 
 [`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). Version 0.3.0 found 12 of the 13 and raised none of the look-alikes above a low note; the miss, a missing ownership check, led to rule PF025. The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix, and the live check was run on a real hosted Supabase project: three exposed tables found, none after the fix.
+
+**And on other people's answer keys.** Several security tools publish intentionally vulnerable Supabase apps with a list of what they planted. Eight of them list 42 holes between them. Version 0.4.1 found 12 of the 42. The misses became seven new checks, and 0.5.0 finds 27; that second number is not independent, because the checks were written after reading those apps. The same checks then turned up a hole in our own demo that nobody planted (a guest can set their own `role` to staff), now listed in its answer key as V14. What is still missed: logic that needs understanding of the app (a transfer that trusts `from_user_id`, a policy whose `exists(...)` forgets the team), stored XSS, and anything that lives only in the dashboard and not in the repo. Details in [benchmark/NOTES.md](benchmark/NOTES.md), run 6.
 
 Want something to keep or send to a teammate? `python3 scan.py . --html report.html` writes the same report as one self-contained page (no scripts, no outside requests, secrets never shown in full).
 

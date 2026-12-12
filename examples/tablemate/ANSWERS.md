@@ -22,6 +22,12 @@ as an anonymous visitor.
 | V11 | `functions/stripe-webhook` | Anyone can post a fake "paid" event for any invoice | found, PF007 critical (verify) | not checked |
 | V12 | `functions/get-invoice` | A signed-in guest gets a download link for anyone's invoice by sending its id (the function uses the service role and never checks the owner) | missed by 0.3.0; found since, PF025 high (verify) | not checked (needs a login) |
 | V13 | `001_init.sql`, update policy on `invoices` | A signed-in guest sets their own invoice to "paid" or its amount to 0 | found, PF005 high | not checked (needs a login) |
+| V14 | `001_init.sql`, update policy on `profiles` | **Not planted.** A signed-in guest sets their own `role` to `staff` (the policy protects the row, not the column) and can then edit the menu, which checks that role | missed until 0.5.0; found since, PF005 high (verify) | not checked (needs a login) |
+
+V14 was an accident. The app's author (this project) wrote the usual "users can update own profile"
+policy and did not notice that `role` sits in the same row. It turned up when the scanner was run on
+intentionally vulnerable apps published by other tools, one of which plants exactly this hole, and
+the rule written for that case then fired here. It is kept in the app and listed here as it happened.
 
 Code scan: 12 of 13 with version 0.3.0, the version this app was written to test. The miss, V12, is a
 logic bug: a missing ownership check in otherwise normal code. Rule PF025 was written because of it

@@ -28,6 +28,10 @@ revoke select on public.customer_contacts from anon;
 -- V5: invoices and ID scans are served through signed URLs only
 update storage.buckets set public = false where id = 'customer-documents';
 
+-- V14: a guest may edit their name and phone, never their role
+revoke update on public.profiles from authenticated;
+grant update (full_name, phone) on public.profiles to authenticated;
+
 -- V13: only the server marks invoices as paid
 drop policy "Users can update invoices" on public.invoices;
 revoke update on public.invoices from authenticated;

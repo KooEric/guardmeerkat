@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "guardmeerkat",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Pre-launch security check for AI-built apps. Verified findings only, GO / NO-GO verdict."
 }

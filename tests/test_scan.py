@@ -469,6 +469,99 @@ class SkillScanTests(unittest.TestCase):
                 self.assertEqual(json.load(fh)["findings"], [])
 
 
+class PlantedHoleShapesTests(unittest.TestCase):
+    """Shapes the scanner missed in intentionally vulnerable apps published by other tools (benchmark/NOTES.md, run 6)."""
+
+    SQL = (
+        "create table public.profiles (id uuid primary key, full_name text, role text default 'user');\n"
+        "alter table public.profiles enable row level security;\n"
+        "create policy \"own profile\" on public.profiles for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);\n"
+        "create table public.notes (id uuid primary key, owner_id uuid, body text);\n"
+        "alter table public.notes enable row level security;\n"
+        "create policy \"notes: signed-in\" on public.notes for all to authenticated using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');\n"
+        "create table public.admin_settings (key text primary key, value text);\n"
+        "alter table public.admin_settings enable row level security;\n"
+        "create policy \"admins\" on public.admin_settings for all to authenticated using ((auth.jwt() -> 'user_metadata' ->> 'role') = 'admin');\n"
+        "create table public.invoices (id uuid primary key, user_id uuid, amount int);\n"
+        "alter table public.invoices enable row level security;\n"
+        "create policy \"own invoices\" on public.invoices for select to authenticated using (auth.uid() = user_id);\n"
+        "create function public.get_invoice(p_id uuid) returns setof public.invoices language sql security definer set search_path = '' as $$\n"
+        "  select i.* from public.invoices i where i.id = p_id;\n$$;\n"
+        "grant execute on function public.get_invoice(uuid) to authenticated;\n"
+        "create policy \"receipts for signed-in users\" on storage.objects for select to authenticated using (bucket_id = 'receipts');\n"
+    )
+
+    def build(self, root, safe):
+        write(root, "package.json", json.dumps({"dependencies": {"next": "15", "@supabase/supabase-js": "2", "stripe": "17"}}))
+        sql = self.SQL
+        if safe:
+            sql = sql.replace("using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated')", "using (auth.uid() = owner_id) with check (auth.uid() = owner_id)")
+            sql = sql.replace("(auth.jwt() -> 'user_metadata' ->> 'role')", "(auth.jwt() -> 'app_metadata' ->> 'role')")
+            sql = sql.replace("where i.id = p_id;", "where i.id = p_id and i.user_id = auth.uid();")
+            sql = sql.replace("using (bucket_id = 'receipts')", "using (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text)")
+            sql += "revoke update on public.profiles from authenticated;\ngrant update (full_name) on public.profiles to authenticated;\n"
+        write(root, "supabase/migrations/001_init.sql", sql)
+        write(root, "lib/admin.ts", "import { createClient } from '@supabase/supabase-js'\nexport const supabaseAdmin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)\n")
+        write(root, "app/api/admin/orders/route.ts",
+              "import { supabaseAdmin } from '@/lib/admin'\n" + ("import { requireAdmin } from '@/lib/guard'\n" if safe else "") +
+              "export async function GET(req: Request) {\n" + ("  await requireAdmin(req)\n" if safe else "") +
+              "  const { data } = await supabaseAdmin.from('invoices').select('*')\n  return Response.json(data)\n}\n")
+        write(root, "app/api/checkout/route.ts",
+              "import Stripe from 'stripe'\nconst stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)\nexport async function POST(req: Request) {\n" +
+              ("  const { priceId, quantity } = await req.json()\n  const s = await stripe.checkout.sessions.create({ mode: 'payment', line_items: [{ price: priceId, quantity }] })\n" if safe else
+               "  const { name, price, quantity } = await req.json()\n  const s = await stripe.checkout.sessions.create({ mode: 'payment',\n"
+               "    line_items: [{ price_data: { currency: 'usd', product_data: { name }, unit_amount: price }, quantity }] })\n") +
+              "  return Response.json({ url: s.url })\n}\n")
+        write(root, "app/api/stripe/webhook/route.ts",
+              "import Stripe from 'stripe'\nconst stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)\n" +
+              ("export async function POST(req: Request) {\n  const event = stripe.webhooks.constructEvent(await req.text(), req.headers.get('stripe-signature')!, process.env.STRIPE_WEBHOOK_SECRET!)\n" if safe else
+               "// TODO: the Stripe-Signature header is never checked here\nexport async function POST(req: Request) {\n  const event = await req.json()\n") +
+              "  if (event.type === 'checkout.session.completed') { /* mark paid */ }\n  return Response.json({ ok: true })\n}\n")
+        write(root, "middleware.ts",
+              "import { NextResponse } from 'next/server'\n" + ("const ALLOWED = ['https://shop.example.org']\n" if safe else "") + "export function middleware(req: Request) {\n  const origin = req.headers.get('origin') ?? ''\n  const res = NextResponse.next()\n" +
+              ("  if (ALLOWED.includes(origin)) {\n" if safe else "  {\n") +
+              "    res.headers.set('Access-Control-Allow-Origin', origin)\n    res.headers.set('Access-Control-Allow-Credentials', 'true')\n  }\n  return res\n}\n")
+
+    def test_each_shape_is_reported_and_its_fixed_twin_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad, good = os.path.join(d, "bad", "app"), os.path.join(d, "good", "app")
+            self.build(bad, safe=False)
+            self.build(good, safe=True)
+            rep = run(bad)[1]
+            titles = " | ".join(f["rule"] + ": " + f["title"] for f in rep["findings"])
+            for needle in ["change their own `role` in `profiles`", "any signed-in user read and change every row of `notes`", "trusts user_metadata",
+                           "PF028: Function `get_invoice` returns whole rows", "every file in storage bucket `receipts`", "PF027: Admin route",
+                           "PF026: The amount to charge (`price`)", "PF007: Stripe webhook", "PF010: CORS reflects any origin"]:
+                self.assertIn(needle, titles)
+            self.assertEqual(rep["verdict"], "NO-GO")
+            rep = run(good)[1]
+            left = [(f["rule"], f["title"]) for f in rep["findings"] if f["severity"] != "low"]
+            self.assertEqual(left, [], left)
+
+
+class FirebasePublicDataTests(unittest.TestCase):
+    """From 80 public Firebase repositories (benchmark/NOTES.md, run 6)."""
+
+    def test_web_api_key_emulator_rules_and_signed_in_helper(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            web_key = "AI" + "za" + "SyD4kq8Zr1mXw7Pn2Lh5Tg9Vb3Jc6Ye0Uo1"
+            write(root, "package.json", json.dumps({"dependencies": {"firebase": "^11.0.0"}}))
+            write(root, "src/firebase.ts", "export const firebaseConfig = {\n  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || \"" + web_key + "\",\n  authDomain: 'x.firebaseapp.com',\n}\n")
+            write(root, "emulator/firestore.rules", "service cloud.firestore { match /databases/{database}/documents { match /{document=**} { allow read, write: if true; } } }\n")
+            write(root, "firestore.rules",
+                  "rules_version = '2';\nservice cloud.firestore {\n match /databases/{database}/documents {\n"
+                  "  function isAuthenticatedAdmin() { return request.auth != null; }\n"
+                  "  match /news/{id} {\n   allow read: if true;\n   allow delete: if isAuthenticatedAdmin();\n  }\n"
+                  "  match /users/{uid} {\n   allow read, write: if request.auth != null && request.auth.uid == uid;\n  }\n }\n}\n")
+            rep = run(root)[1]
+            got = [(f["rule"], f["confidence"], f["title"]) for f in rep["findings"]]
+            self.assertFalse([g for g in got if g[0] == "PF001"], got)
+            self.assertFalse([g for g in got if g[1] == "confirmed"], got)
+            self.assertTrue([g for g in got if "any signed-in user" in g[2] and "/news/{id}" in g[2]], got)
+            self.assertEqual(rep["verdict"], "CHECK")
+
+
 class SkillScanPublicDataTests(unittest.TestCase):
     """Shapes found by running on public skill repositories and on public collections of malicious skills (benchmark/NOTES.md, run 6)."""
 
@@ -553,7 +646,7 @@ class HtmlReportTests(unittest.TestCase):
 
 
 class AnswerKeyAppTests(unittest.TestCase):
-    """examples/tablemate has 13 planted holes and 10 look-alikes; examples/tablemate/ANSWERS.md is the key."""
+    """examples/tablemate has 13 planted holes, one that was not planted (V14) and 10 look-alikes; examples/tablemate/ANSWERS.md is the key."""
 
     def test_tablemate_matches_its_answer_key_before_and_after_the_fix(self):
         import shutil
@@ -569,6 +662,7 @@ class AnswerKeyAppTests(unittest.TestCase):
             mig = "supabase/migrations/001_init.sql"
             self.assertEqual(got, sorted([
                 ("PF005", mig), ("PF005", mig), ("PF005", mig),          # V1, V2, V13
+                ("PF005", mig),                                          # V14, found in our own demo by a later rule
                 ("PF004", mig), ("PF023", mig), ("PF022", mig),          # V3, V4, V5
                 ("PF024", "supabase/config.toml"),                       # V6
                 ("PF002", "src/lib/ai.ts"), ("PF008", "src/lib/ai.ts"),  # V7
@@ -590,7 +684,7 @@ class AnswerKeyAppTests(unittest.TestCase):
                 after = json.load(fh)
             self.assertEqual(after["verdict"], "GO", json.dumps(after["findings"], indent=1))
             self.assertEqual(after["compare"]["new"], [])
-            self.assertEqual(len(after["compare"]["fixed"]), 14)
+            self.assertEqual(len(after["compare"]["fixed"]), 15)
 
 
 if __name__ == "__main__":

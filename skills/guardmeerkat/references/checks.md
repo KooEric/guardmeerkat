@@ -7,7 +7,11 @@
 | PF003 | `.env` committed | `git ls-files` lists it and it has real values | Only example values |
 | PF004 | Supabase table without RLS | Table is in `public`, no `enable row level security` in any migration, and the table is granted to `anon`/`authenticated` (in SQL, by an older project's defaults, or the dashboard's API toggle) | The table is only reached through a server with the service role and the Data API is off, or RLS is enabled in a later migration or dashboard dump |
 | PF005 | RLS policy `using (true)` | Table holds per-user or private data, especially for insert/update/delete. For `to authenticated` policies: sign-up is open | Truly public read-only data (products, prices, published posts) |
+| PF005 | Policy only checks "is signed in" (`auth.role() = 'authenticated'`, `auth.uid() is not null`) | Same as `to authenticated using (true)`: sign-up is open and the rows belong to someone | Sign-up is closed and every account is staff |
+| PF005 | Policy reads a role from `user_metadata` | Always: users can write their own `user_metadata` | Never; use `app_metadata` or a table users cannot change |
+| PF005 | Users can change their own `role`/`plan`/`credits` | The column decides what the user may do or what they paid for, and the update policy only checks the row | A column-level grant, a trigger or a `with check` keeps the column fixed |
 | PF006 | Firebase rules open | `allow read, write: if true`, test-mode date rule, or `".read": true` on non-public paths | The path is intentionally public and read-only |
+| PF006 | Firebase rule lets any signed-in user write | The path holds one user's data, or the helper is named like an admin check but only tests `request.auth != null` | A shared board where every member may write |
 | PF007 | Stripe webhook unverified | The handler trusts `req.json()`/`req.body` and changes paid state with no `constructEvent` | Verification happens in a shared helper or middleware (find it and cite it) |
 | PF008 | LLM SDK in browser | `dangerouslyAllowBrowser: true` with the developer's own key | The user types their own key (bring-your-own-key apps): downgrade to a note |
 | PF009 | service_role in client code | The admin client is importable from a client component | The file is server-only |
@@ -26,6 +30,9 @@
 | PF022 | Public storage bucket with a private-sounding name | Users upload personal files there and the app serves them by plain public URL | The files are meant for everyone (marketing media, published attachments) |
 | PF023 | View without `security_invoker` | The view exposes columns or rows that the base tables' policies hide, and `anon`/`authenticated` can select from it | The view is the intended public projection (e.g. names without emails), or only the server reads it |
 | PF024 | Edge function with `verify_jwt = false` and no check | The function does anything costly or privileged (service role, LLM, email, payments) | A check exists in a shared module the function calls (cite it) |
+| PF026 | Amount to charge comes from the request | The value reaches `unit_amount`/`amount` unchanged and the product has a fixed price | Donations, tips, top-ups, or the server recomputes and compares the total |
+| PF027 | Admin API route uses the service role key with no caller check | Nothing in the file or a middleware reads a session, token or secret | The route is behind a gateway or middleware the scan did not see (cite it) |
+| PF028 | `security definer` function returns whole rows picked by an argument | Callable from the browser (`grant execute` or `.rpc()`), no `auth.uid()` in the body | Only the server calls it and execute is revoked from `anon`/`authenticated`; or the argument is itself a secret (share token) |
 | PF025 | Row looked up by a request id with the service role key, no owner check in the file | Any signed-in user may call it and the row belongs to one user (invoice, order, document, message) | Everyone who can sign in is staff/admin, or the owner is checked in a helper the file calls (cite it) |
 
 ## Manual checks

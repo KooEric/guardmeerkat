@@ -51,6 +51,23 @@ select policy to an update. Still a real hole, with a narrower reach than the ti
 No look-alike is reported above a low note by the code scan. The live check asks you to confirm the
 public menu, which is the right question for a table it can read without signing in.
 
+## On a real hosted Supabase project
+
+The same SQL was run in a new hosted project (December 2026) and the live check was pointed at it
+with the publishable key, read-only.
+
+- The publishable key cannot list tables, as Supabase announced. The live check took the eight table
+  names from the app's own scripts and tried each one.
+- Found, as on the local database: V1 `reservations`, V2 `profiles`, V4 `customer_contacts`
+  (critical), and the public menu as a question (D1). `invoices`, `payments` and `waitlist` showed
+  no rows.
+- **Different from the local database: V3 `staff_notes` showed no rows.** The migration never
+  enables RLS on it, and on plain PostgreSQL it was readable. A hosted project can turn RLS on for
+  every new table by itself (the "Enable automatic RLS" option when the project is created), and
+  an anonymous read that returns nothing is what that looks like from outside. So the code scan's
+  "no RLS" was true of the file and not of this deployment. That is the reason to run both: the
+  code says what the migration does, the live check says what the deployment does.
+
 ## After the fix
 
 ```bash

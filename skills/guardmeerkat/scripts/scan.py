@@ -764,7 +764,9 @@ def scan(root: str) -> tuple[list[Finding], dict]:
                 add("PF004", f"Supabase table `{tbl}` has no Row Level Security",
                     "critical" if exposed else "high",
                     "confirmed" if in_sb and exposed else "needs_validation", rel, ln,
-                    ("The SQL grants this table to the browser roles, so anyone holding the anon key (it ships in your frontend) can read and write it."
+                    ("The SQL grants this table to the browser roles, so anyone holding the anon key (it ships in your frontend) can read and write it. "
+                     "One exception: a project created with Supabase's \"Enable automatic RLS\" option turns RLS on by itself, which this file cannot show. "
+                     "The live check tells you which case you are in; writing the line into the migration makes it true everywhere."
                      if exposed else
                      "If this table is exposed to the Data API (older project, a GRANT run elsewhere, or the dashboard toggle), anyone holding the anon key can read and write it. Check the table's API access, or prove it with the live check."),
                     f"`alter table public.{tbl} enable row level security;` then add owner-scoped policies.")

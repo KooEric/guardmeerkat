@@ -768,5 +768,79 @@ class LiveProbeStorageTests(unittest.TestCase):
             self.assertEqual(json.loads(body), {"prefix": "", "limit": 100, "offset": 0})
 
 
+class ReviewMapTests(unittest.TestCase):
+    """reviewmap.py points the agent at the places where logic bugs live. It gives hints, never findings."""
+
+    MAP = os.path.join(HERE, "..", "skills", "guardmeerkat", "scripts", "reviewmap.py")
+
+    def build(self, files):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "app")
+            for rel, text in files.items():
+                write(root, rel, text)
+            out = os.path.join(d, "map.json")
+            proc = subprocess.run([sys.executable, "-I", self.MAP, root, "--json", out], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(out) as fh:
+                return json.load(fh), proc.stdout
+
+    def asks(self, m, key, where):
+        return " ".join(a for x in m[key] if where in json.dumps(x) for a in x["ask"])
+
+    def test_doors(self):
+        m, text = self.build({
+            "supabase/functions/transfer/index.ts":
+                "const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))\n"
+                "Deno.serve(async (req) => {\n  const { from_user_id, to_email, amount } = await req.json()\n"
+                "  await admin.rpc('process_transfer', { from_user_id, to_email, amount })\n})\n",
+            "app/api/checkout/route.ts":
+                "export async function POST(request: Request) {\n  const body = (await request.json()) as Body;\n"
+                "  const { items, totalCents } = body;\n  const { data: { user } } = await supabase.auth.getUser();\n"
+                "  await supabase.from('orders').insert({ user_id: user.id, total_cents: totalCents });\n}\n",
+            "app/api/orders/route.ts":
+                "export async function GET() {\n  const { data: { user } } = await supabase.auth.getUser();\n"
+                "  // from_user_id is never read here\n"
+                "  return Response.json(await supabase.from('orders').select('*').eq('user_id', user.id));\n}\n",
+            "app/api/products/route.ts":
+                "export async function GET() {\n  return Response.json(await supabase.from('products').select('*'));\n}\n",
+            "app/api/support/route.ts":
+                "import OpenAI from 'openai'\nexport async function POST(req: Request) {\n  const { message } = await req.json();\n"
+                "  const user = await getUser();\n  await ai.chat({ tools: [{ name: 'refund' }], messages: [message] });\n}\n",
+            "components/Note.tsx": "export const N = ({ note }) => <div dangerouslySetInnerHTML={{ __html: note.body }} />\n",
+        })
+        t = self.asks(m, "doors", "transfer/index.ts")
+        self.assertIn("Q1", t)
+        self.assertIn("Q2 the request supplies `from_user_id`", t)
+        self.assertIn("Q3 the request supplies `amount`", t)
+        self.assertIn("Q3 the request supplies `totalCents`", self.asks(m, "doors", "checkout/route.ts"))
+        self.assertEqual(self.asks(m, "doors", "orders/route.ts"), "")    # owner filter present, comment ignored
+        self.assertEqual(self.asks(m, "doors", "products/route.ts"), "")  # a public read is not a question
+        self.assertIn("Q4", self.asks(m, "doors", "support/route.ts"))
+        self.assertEqual(len(m["html_sinks"]), 1)
+        self.assertIn("A reading list, not a verdict", text)
+
+    def test_rules(self):
+        m, text = self.build({"supabase/migrations/001.sql":
+            "create policy \"read\" on public.projects for select to authenticated\n"
+            "  using (exists (select 1 from public.team_members m where m.user_id = auth.uid()));\n"
+            "create policy \"read tied\" on public.tasks for select to authenticated\n"
+            "  using (exists (select 1 from public.team_members m where m.team_id = tasks.team_id and m.user_id = auth.uid()));\n"
+            "create policy \"join\" on public.team_members for insert to authenticated with check (user_id = auth.uid());\n"
+            "create policy \"own\" on public.notes for select using (auth.uid() = user_id);\n"
+            "create function public.invoice_total(p_invoice_id uuid) returns numeric language sql security definer as $$\n"
+            "  select total from public.invoices where id = p_invoice_id $$;\n"
+            "create function public.my_total() returns numeric language sql security definer as $$\n"
+            "  select sum(total) from public.invoices where owner_id = auth.uid() $$;\n"
+            "alter publication supabase_realtime add table public.notes;\n"})
+        pj = self.asks(m, "policies", '"projects"')
+        self.assertIn("Q6", pj)
+        self.assertIn("Q7 trusts `team_members`", pj)
+        self.assertNotIn("Q6", self.asks(m, "policies", '"tasks"'))
+        self.assertEqual(self.asks(m, "policies", '"notes"'), "")
+        self.assertIn("Q8", self.asks(m, "functions", "invoice_total"))
+        self.assertEqual(self.asks(m, "functions", "my_total"), "")
+        self.assertEqual(m["publications"][0]["table"], "notes")
+
+
 if __name__ == "__main__":
     unittest.main()

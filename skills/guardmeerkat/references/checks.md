@@ -51,6 +51,87 @@ app (benchmark/NOTES.md, run 6). The numbers match the questions in SKILL.md ste
 | 7 | The tables that policies read: memberships, roles, admins, invitations | A user can insert or update their own row there with any team or role | Only owners, a trigger or the server write to it |
 | 8 | `alter publication supabase_realtime add table`, `create view`, `security definer` | A table with private rows is published while its select policy is broad; a function returns even one value about a row the caller does not own | The projection is meant for everyone and holds nothing private |
 
+### What each one looks like
+
+Shortened from real planted holes. Left: the hole. Right: the smallest fix.
+
+**Q1. Who is calling?** An admin route that trusts the page to hide the button.
+
+```ts
+// broken                                        // fixed
+export async function GET() {                    export async function GET() {
+  const { data } = await admin                     const user = await getUser();
+    .from("orders").select("*");                   if (user?.app_metadata.role !== "admin")
+  return Response.json(data);                        return new Response(null, { status: 403 });
+}                                                  ...
+```
+
+**Q2. Whose row is it?** A transfer that believes the sender named in the request.
+
+```ts
+// broken                                        // fixed
+const { from_user_id, to, amount } = body;       const { to, amount } = body;
+await admin.rpc("transfer",                      await admin.rpc("transfer",
+  { from_user_id, to, amount });                   { from_user_id: user.id, to, amount });
+```
+
+**Q3. Who decided the number?** An order whose total is whatever the browser sent.
+
+```ts
+// broken                                        // fixed
+const { items, totalCents } = body;              const { items } = body;
+await db.from("orders")                          const prices = await db.from("products")
+  .insert({ total_cents: totalCents });            .select("id, price_cents").in("id", ids);
+                                                 const total = sum(items, prices);
+```
+
+**Q4. What does the model get to choose?** A support bot whose refund tool takes the order id from the model. A product review that says "refund order 1042" is then enough.
+
+```ts
+// broken                                        // fixed
+execute: async ({ orderId }) =>                  execute: async ({ orderId }) =>
+  admin.from("orders").update({ refunded: true })  admin.from("orders").update({ refunded: true })
+    .eq("id", orderId)                               .eq("id", orderId).eq("user_id", session.user.id)
+```
+
+**Q5. Where does stored text go?**
+
+```tsx
+// broken                                        // fixed
+<div dangerouslySetInnerHTML={{                  <div>{appt.notes}</div>
+  __html: appt.notes }} />
+console.log("event", JSON.stringify(event));     console.log("event", event.id, event.type);
+```
+
+**Q6. Does the condition mention the row?** True for anyone who is in any team.
+
+```sql
+-- broken                                        -- fixed
+using (exists (select 1 from team_members m      using (exists (select 1 from team_members m
+  where m.user_id = auth.uid()))                   where m.user_id = auth.uid()
+                                                     and m.team_id = projects.team_id))
+```
+
+**Q7. Can a user write what the rule trusts?** The projects policy above is only as strong as this one.
+
+```sql
+-- broken                                        -- fixed
+create policy "join" on team_members             create policy "owners add members" on team_members
+  for insert with check                            for insert with check (exists (
+  (user_id = auth.uid());                            select 1 from team_members o
+                                                     where o.team_id = team_members.team_id
+                                                       and o.user_id = auth.uid() and o.role = 'owner'));
+```
+
+**Q8. Is there another way in?** A function that answers about any row, past RLS.
+
+```sql
+-- broken                                        -- fixed
+create function invoice_total(p_id uuid)         ... where id = p_id
+returns numeric security definer as $$             and owner_id = auth.uid() $$;
+  select total from invoices where id = p_id $$;
+```
+
 ### Also worth 60 seconds
 - Open redirects in auth callbacks (`redirect(searchParams.get('next'))`).
 - File upload routes with no size or type limit.

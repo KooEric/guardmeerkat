@@ -54,14 +54,32 @@ even after tuning, and nearly all of those were of the kinds below. This step is
 the verdict, so do it even when the scan is clean. `references/checks.md`, section "Manual checks",
 has what to search for and what counts as proof for each.
 
-**First make two short lists** (for yourself, not for the report):
+**First get the map.** It lists every door into the app and every database rule, with the plain
+facts for each and which of the questions below is worth asking there:
 
-- *Doors*: every place a request can enter. API routes, server actions, edge functions, RPC
-  functions (`create function` in SQL that the client calls with `.rpc()`), webhooks, cron routes,
-  and tools or functions an LLM is allowed to call.
-- *Rules*: every RLS policy, Firebase rule and storage policy, each with the table or path it guards.
+```bash
+python3 "${CLAUDE_SKILL_DIR:-.}/scripts/reviewmap.py" .
+```
 
-**Then ask these of each door.** Read the handler top to bottom; do not stop at the first check you see.
+- *Doors*: API routes, server actions, edge functions, SQL functions the client can call, AI tools.
+  For each: is a sign-in check visible, is the service role key used, which fields come from the
+  request, which tables it touches.
+- *Rules*: every RLS policy with its condition, the tables that condition trusts, and who can
+  write to those tables. Then the other ways into a table: Realtime, views, `security definer`.
+
+How to use it:
+
+- Every `ask Q…` line is a place to open, not a finding. Work through them from the top; the map
+  puts the doors and rules with the most to ask first. Expect most to be fine.
+- Open the file and read the whole handler before deciding. The map sees one file at a time, so a
+  check done in a helper, wrapper or middleware looks missing: open that helper and cite it.
+- A door with nothing to ask still gets a glance if it moves money, changes roles or deletes things.
+- The map misses doors in frameworks it does not know, and Firebase rules. If the app has entry
+  points that are not listed, add them yourself.
+- If the script cannot run, build the two lists by hand and carry on.
+
+**Ask these of each door.** Read the handler top to bottom; do not stop at the first check you see.
+`references/checks.md` shows a broken and a fixed example for every question.
 
 1. **Who is calling?** Is there a server-side sign-in check before anything happens? A hidden
    button, a client-side `if (user.email.endsWith(...))` or a comment is not a check.
@@ -89,7 +107,9 @@ has what to search for and what counts as proof for each.
    `security definer` function on a table gives a second way in that the policy may not cover.
 
 Apply the same evidence rule: file, line, and one sentence from "attacker does X" to "attacker gets
-Y". If the repository has no SQL at all for tables the app reads from the browser, you cannot know
+Y". Write each confirmed one as a finding with the label `agent review` in place of a rule id, so
+the user can tell what the scanner found from what you found by reading. In the report's
+**Checked** line, say how many doors and rules you read ("read 11 doors and 14 policies"). If the repository has no SQL at all for tables the app reads from the browser, you cannot know
 whether RLS is on: say so under **Not checked** and offer the live check (third mode).
 
 ### 4. Report

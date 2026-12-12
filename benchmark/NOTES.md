@@ -325,6 +325,25 @@ repository that uses both.
 apps are small demos written to be found; real projects hide the same mistakes in more code. Samples
 read per new check were 3 to 14.
 
+## Run 7 (2026-12-13): a reading list for the agent (after 0.5.1)
+
+The 15 planted holes that 0.5.0 still missed (6c) are of 12 kinds. Rules cannot decide them, so
+`reviewmap.py` was written to tell the agent where to read and what to ask. It lists doors (routes,
+server actions, edge functions, SQL functions, AI tools) and rules (policies, the tables they
+trust, who can write those tables), each with a question number from SKILL.md step 3.
+
+- **Does it point at the misses?** On the same apps, the map marks 9 of the 12 kinds with the
+  right question: the transfer that trusts `from_user_id` (Q2, Q8), the team policy not tied to
+  the row (Q6), the self-service membership insert (Q7), the AI tool (Q4), the total stored from
+  the request (Q3), stored XSS and the logged payment event (Q5), the Realtime publication and the
+  single-value `security definer` function (Q8). Not marked: an admin check done only in browser
+  code, a secret that exists only in git history, RLS switched off in the dashboard.
+- **In-sample, and pointing is not finding.** The hints were written after reading these apps, and
+  whether an agent then confirms each hole has not been measured.
+- **Noise and stability.** Run over the 600 repositories of runs 2 and 5: no errors or timeouts.
+  Median 2 doors per repository, 0 with something to ask; at the 90th percentile 7 doors with a
+  question. Policies that repeat a question already listed are collapsed into one line.
+
 ## Also run on the author's own projects
 
 7 private projects, 14 leads, 0 real problems after reading the code. Those 14 false alarms

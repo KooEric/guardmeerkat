@@ -128,6 +128,29 @@ A meerkat sentry stands watch while the others work, and only raises the alarm w
 3. **Read.** A scanner cannot tell whose row a request is allowed to touch. So the agent lists every door into the app (routes, server actions, edge functions, database functions, AI tools) and every database rule, and asks the same eight questions of each ([the list](skills/guardmeerkat/references/checks.md#manual-checks)). The same evidence bar applies.
 4. **Verdict.** You get GO or NO-GO, the few things to fix first, what was checked and clean, and what was not checked.
 
+**The part other scanners skip.** Step 3 does not start from a blank page. `reviewmap.py` hands the
+agent a reading list: every door, what it takes from the request, whether a sign-in check is
+visible, and which question to ask there.
+
+```
+## Doors (3 found, 2 with something to ask)
+- supabase/functions/transfer-funds/index.ts (edge function): no sign-in check seen; service role line 25
+    from the request: from_user_id, recipient_email, amount
+    ask Q1 no sign-in check appears in this file
+    ask Q2 the request supplies `from_user_id`, and the service role key is used, so RLS will not stop it
+## Rules (10 policies)
+- `projects` select to authenticated — using: exists (select 1 from team_members m where m.user_id = auth.uid())
+    ask Q6 the subquery never names `projects.<column>`: is it tied to the row being read?
+    ask Q7 trusts `team_members`, and policy "join" lets a user insert their own row there
+```
+
+A hint is a place to read, never a finding: the agent opens the file and either proves the attack
+in one sentence or drops it. On the intentionally vulnerable apps where the scanner alone missed
+15 planted holes, the map points at 9 of the 12 kinds of miss with the right question (a transfer
+that trusts the sender id, a team policy not tied to the row, an AI tool acting on a model-chosen
+id, a total stored from the request, stored XSS, secrets in logs). That is in-sample, and pointing
+is not finding. It ran over 600 public repositories without an error.
+
 It is also safe to run on code you don't trust yet:
 
 - Read-only. It never runs your app, installs dependencies, or calls the network.
@@ -297,9 +320,9 @@ launch-day mistakes were found", not "this app is secure".
   Firebase database and storage), but only for the tables and buckets your site names in its scripts.
 - **The scanner finds shapes, not meaning.** On other tools' planted holes it finds 27 of 42. The 15 it
   misses are mostly logic: a transfer that trusts the sender id in the request, a team policy that forgets
-  the team, an AI tool acting on an id the model chose, stored XSS. The agent's reading pass is aimed at
-  exactly these, but how many of them it catches has not been measured yet, so treat it as a second pair
-  of eyes and not a guarantee.
+  the team, an AI tool acting on an id the model chose, stored XSS. The agent's reading pass and its
+  review map are aimed at exactly these. The map points at most of them, but how many an agent then
+  confirms has not been measured yet, so treat it as a second pair of eyes and not a guarantee.
 - **No dependency audit.** Pair it with `osv-scanner`, and with `gitleaks` for a deeper secret sweep.
 - **One reviewer** checked the benchmark results, by reading code only.
 

@@ -121,7 +121,7 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 ## 정답이 있는 앱으로 직접 확인하기
 
-[`examples/tablemate`](examples/tablemate)는 구멍 13개와 안전한 닮은꼴 10개를 일부러 심어 둔 작은 식당 예약 앱이고, [정답지](examples/tablemate/ANSWERS.md)가 함께 있습니다. 0.3.0 버전은 13개 중 12개를 찾았고 닮은꼴은 하나도 낮은 참고 수준 위로 올리지 않았습니다. 놓친 하나(소유자 확인 누락)를 계기로 PF025 규칙을 만들었습니다. 데이터베이스 구멍은 실제 PostgreSQL과 PostgREST에 공격자의 요청을 수정 전후로 보내서 확인했습니다.
+[`examples/tablemate`](examples/tablemate)는 구멍 13개와 안전한 닮은꼴 10개를 일부러 심어 둔 작은 식당 예약 앱이고, [정답지](examples/tablemate/ANSWERS.md)가 함께 있습니다. 0.3.0 버전은 13개 중 12개를 찾았고 닮은꼴은 하나도 낮은 참고 수준 위로 올리지 않았습니다. 놓친 하나(소유자 확인 누락)를 계기로 PF025 규칙을 만들었습니다. 데이터베이스 구멍은 실제 PostgreSQL과 PostgREST에 공격자의 요청을 수정 전후로 보내서 확인했고, 라이브 점검은 실제 Supabase 프로젝트에서 돌려 노출된 테이블 3개를 찾았으며 수정 후에는 0개였습니다.
 
 보관하거나 동료에게 보낼 결과가 필요하면 `python3 scan.py . --html report.html`로 같은 내용을 한 장짜리 페이지로 만들 수 있습니다. 스크립트와 외부 요청이 없고 비밀 값은 전체가 표시되지 않습니다.
 

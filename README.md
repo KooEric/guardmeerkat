@@ -154,7 +154,7 @@ One reviewer, code reading only. The method, the numbers and the limits are in
 
 ## Try it on an app with a known answer
 
-[`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). Version 0.3.0 found 12 of the 13 and raised none of the look-alikes above a low note; the miss, a missing ownership check, led to rule PF025. The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix.
+[`examples/tablemate`](examples/tablemate) is a small restaurant-booking app with 13 planted holes and 10 look-alikes that are fine, plus an [answer key](examples/tablemate/ANSWERS.md). Version 0.3.0 found 12 of the 13 and raised none of the look-alikes above a low note; the miss, a missing ownership check, led to rule PF025. The database holes were confirmed against a real PostgreSQL + PostgREST by sending the attacker's requests before and after the fix, and the live check was run on a real hosted Supabase project: three exposed tables found, none after the fix.
 
 Want something to keep or send to a teammate? `python3 scan.py . --html report.html` writes the same report as one self-contained page (no scripts, no outside requests, secrets never shown in full).
 

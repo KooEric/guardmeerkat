@@ -68,6 +68,11 @@ with the publishable key, read-only.
   "no RLS" was true of the file and not of this deployment. That is the reason to run both: the
   code says what the migration does, the live check says what the deployment does.
 
+After `003_lock_down.sql` was run in the same hosted project, the live check went from EXPOSED
+(three critical) to only the public-menu question: `profiles`, `reservations`, `customer_contacts`
+and `staff_notes` were refused, `menu_items` stayed readable as intended. Both runs sent 14 GET
+requests and wrote nothing.
+
 ## After the fix
 
 ```bash

@@ -28,7 +28,7 @@ Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올�
 curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
 ```
 
-<p align="center"><img src="assets/demo.gif" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO와 고칠 것 8개, 그리고 수정 후 다시 스캔해 NO-GO에서 GO로 바뀌고 14개가 고쳐진 화면"></p>
+<p align="center"><img src="assets/demo.gif" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO와 고칠 것 8개, 그리고 수정 후 다시 스캔해 NO-GO에서 GO로 바뀌고 15개가 고쳐진 화면"></p>
 
 위 화면은 구멍을 일부러 심고 [정답지](examples/tablemate/ANSWERS.md)를 공개한 데모 앱 [`examples/tablemate`](examples/tablemate)의 실제 결과입니다. 모든 항목에 파일과 줄, 공격자가 할 수 있는 일, 고치는 방법이 붙습니다. 확실한 문제와 확인이 필요한 문제를 나눠 보여 주고, 괜찮아 보이는 것은 한 줄로만 적습니다.
 

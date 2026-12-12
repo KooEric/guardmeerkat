@@ -58,7 +58,7 @@ No install, no account, nothing sent anywhere. In your project folder:
 curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
 ```
 
-<p align="center"><img src="assets/demo.gif" width="760" alt="Real guardmeerkat output on the demo app: NO-GO with eight things to fix, then after the fixes a second scan showing NO-GO to GO with 14 fixed and nothing new"></p>
+<p align="center"><img src="assets/demo.gif" width="760" alt="Real guardmeerkat output on the demo app: NO-GO with eight things to fix, then after the fixes a second scan showing NO-GO to GO with 15 fixed and nothing new"></p>
 
 That is the real output on [`examples/tablemate`](examples/tablemate), a demo app with planted holes
 and a published [answer key](examples/tablemate/ANSWERS.md). Every finding names the file and line,

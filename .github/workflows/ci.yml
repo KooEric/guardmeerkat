@@ -17,6 +17,15 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - name: plugins/guardmeerkat matches skills/ and hooks/
         run: python tools/sync-plugin.py --check
+      # The Claude plugin directory re-reviews any text change in plugins/guardmeerkat and
+      # refuses changed text with links, web addresses, install or shell commands. A skill
+      # change reaches the plugin only as a deliberate new directory version: run
+      # sync-plugin.py, then `find plugins/guardmeerkat -type f | sort | xargs sha256sum > tools/directory-plugin.sha256`.
+      - name: plugins/guardmeerkat matches the version submitted to the directory
+        run: |
+          sha256sum -c --quiet tools/directory-plugin.sha256
+          extra=$(comm -13 <(cut -d' ' -f3 tools/directory-plugin.sha256 | sort) <(find plugins/guardmeerkat -type f | sort))
+          test -z "$extra" || { echo "::error::new files in plugins/guardmeerkat: $extra"; exit 1; }
       - name: guardmeerkat passes its own checks
         run: |
           python skills/guardmeerkat/scripts/scan.py .

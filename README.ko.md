@@ -38,10 +38,13 @@ curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/gu
 
 ## 설치
 
+아래 방법 중 하나만 선택하세요.
+
 **Claude Code**
 
 ```bash
-claude plugin install guardmeerkat --marketplace KooEric/guardmeerkat
+claude plugin marketplace add KooEric/guardmeerkat
+claude plugin install guardmeerkat@guardmeerkat
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot 등** ([skills CLI](https://skills.sh) 사용)
@@ -54,7 +57,11 @@ npx skills add KooEric/guardmeerkat
 
 ```bash
 codex plugin marketplace add KooEric/guardmeerkat
+codex plugin add guardmeerkat@guardmeerkat
+codex plugin list
 ```
+
+목록에서 `installed, enabled`를 확인하세요. 새 대화에서 “이 앱을 출시해도 안전해?”라고 물어보세요. `not installed`라면 두 번째 명령을 실행하세요.
 
 **에이전트 없이** (스캐너는 의존성 없는 파이썬 파일 하나입니다)
 

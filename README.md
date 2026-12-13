@@ -78,10 +78,13 @@ tools publish. What it still misses is written down too.
 
 ## Install
 
+Choose one method below.
+
 **Claude Code**
 
 ```bash
-claude plugin install guardmeerkat --marketplace KooEric/guardmeerkat
+claude plugin marketplace add KooEric/guardmeerkat
+claude plugin install guardmeerkat@guardmeerkat
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))
@@ -94,7 +97,11 @@ npx skills add KooEric/guardmeerkat
 
 ```bash
 codex plugin marketplace add KooEric/guardmeerkat
+codex plugin add guardmeerkat@guardmeerkat
+codex plugin list
 ```
+
+Look for `installed, enabled`. If you see `not installed`, run the second command. Start a new thread in your project and ask “Is my app safe to launch?”
 
 **No agent at all** (the scanner is one Python file with zero dependencies)
 

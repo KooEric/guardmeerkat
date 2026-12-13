@@ -104,8 +104,8 @@ npx skills add Meerkatia/guardmeerkat
 **Codex plugin marketplace**
 
 ```bash
-codex plugin marketplace add Meerkatia/guardmeerkat
-codex plugin add guardmeerkat@guardmeerkat
+codex plugin marketplace add Meerkatia/skills
+codex plugin add guardmeerkat@meerkatia
 codex plugin list
 ```
 

@@ -64,8 +64,8 @@ npx skills add Meerkatia/guardmeerkat
 **Codex 플러그인 마켓플레이스**
 
 ```bash
-codex plugin marketplace add Meerkatia/guardmeerkat
-codex plugin add guardmeerkat@guardmeerkat
+codex plugin marketplace add Meerkatia/skills
+codex plugin add guardmeerkat@meerkatia
 codex plugin list
 ```
 

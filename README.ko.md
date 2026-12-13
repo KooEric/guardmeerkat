@@ -1,3 +1,11 @@
+<div align="center">
+
+<a href="https://kooeric.github.io/ko/"><img src="assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+
+[설치](https://kooeric.github.io/ko/#install) · [통합 데모](https://kooeric.github.io/ko/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/guardmeerkat/)
+
+</div>
+
 <p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
 <h1 align="center">guardmeerkat</h1>
 <p align="center"><b>출시 전에 누군가는 보초를 서야 합니다.</b><br>

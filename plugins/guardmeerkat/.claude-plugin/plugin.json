@@ -1,0 +1,23 @@
+{
+  "name": "guardmeerkat",
+  "displayName": "Guardmeerkat",
+  "description": "Pre-launch security check for AI-built apps: leaked keys, open Supabase/Firebase data, unverified Stripe webhooks, LLM bill abuse. Verified findings only, GO / NO-GO verdict.",
+  "icon": "./.claude-plugin/icon.png",
+  "version": "0.6.0",
+  "author": {
+    "name": "KooEric",
+    "url": "https://github.com/KooEric"
+  },
+  "homepage": "https://github.com/Meerkatia/guardmeerkat",
+  "repository": "https://github.com/Meerkatia/guardmeerkat",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/Meerkatia/guardmeerkat/tree/main/plugins/guardmeerkat#where-data-goes",
+  "keywords": [
+    "security",
+    "vibe-coding",
+    "supabase",
+    "firebase",
+    "stripe",
+    "audit"
+  ]
+}

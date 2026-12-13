@@ -1,0 +1,21 @@
+{
+  "description": "guardmeerkat: check skills, plugins and MCP configs when they are installed or changed (read-only, offline)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/guardmeerkat/scripts/watch.py\" --hook", "timeout": 30 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/guardmeerkat/scripts/watch.py\" --hook", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

@@ -1,12 +1,12 @@
 <div align="center">
 
-<a href="https://kooeric.github.io/ko/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
+<a href="https://kooeric.github.io/ko/meerkatia/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[설치](https://kooeric.github.io/ko/#install) · [통합 데모](https://kooeric.github.io/ko/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/guardmeerkat/)
+[설치](https://kooeric.github.io/ko/meerkatia/#install) · [통합 데모](https://kooeric.github.io/ko/meerkatia/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/guardmeerkat/)
 
 </div>
 
-<p align="center"><img src="assets/meerkatia.webp" width="128" height="128" alt="Meerkatia · 감시탑 · 파수꾼"></p>
+<p align="center"><img src="assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · 감시탑 · 파수꾼"></p>
 <h1 align="center">guardmeerkat</h1>
 <p align="center"><b>출시 전에 누군가는 보초를 서야 합니다.</b><br>
 AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-GO 판정, 그리고 코드에서 실제로 확인된 문제만 알려 줍니다.</p>
@@ -14,10 +14,10 @@ AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-G
 <p align="center"><a href="README.md">English</a></p>
 
 <p align="center">
-<a href="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml"><img src="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<a href="https://github.com/KooEric/guardmeerkat/releases"><img src="https://img.shields.io/github/v/release/KooEric/guardmeerkat" alt="release"></a>
+<a href="https://github.com/Meerkatia/guardmeerkat/actions/workflows/ci.yml"><img src="https://github.com/Meerkatia/guardmeerkat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/Meerkatia/guardmeerkat/releases"><img src="https://img.shields.io/github/v/release/Meerkatia/guardmeerkat" alt="release"></a>
 <img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="zero dependencies">
-<a href="LICENSE"><img src="https://img.shields.io/github/license/KooEric/guardmeerkat" alt="license"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/Meerkatia/guardmeerkat" alt="license"></a>
 </p>
 
 ---
@@ -33,7 +33,7 @@ Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올�
 설치도 계정도 필요 없고, 어디로도 전송하지 않습니다. 프로젝트 폴더에서:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
 ```
 
 <p align="center"><img src="assets/demo.gif" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO와 고칠 것 8개, 그리고 수정 후 다시 스캔해 NO-GO에서 GO로 바뀌고 15개가 고쳐진 화면"></p>
@@ -51,20 +51,20 @@ curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/gu
 **Claude Code**
 
 ```bash
-claude plugin marketplace add KooEric/guardmeerkat
+claude plugin marketplace add Meerkatia/guardmeerkat
 claude plugin install guardmeerkat@guardmeerkat
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot 등** ([skills CLI](https://skills.sh) 사용)
 
 ```bash
-npx skills add KooEric/guardmeerkat
+npx skills add Meerkatia/guardmeerkat
 ```
 
 **Codex 플러그인 마켓플레이스**
 
 ```bash
-codex plugin marketplace add KooEric/guardmeerkat
+codex plugin marketplace add Meerkatia/guardmeerkat
 codex plugin add guardmeerkat@guardmeerkat
 codex plugin list
 ```
@@ -74,27 +74,27 @@ codex plugin list
 **에이전트 없이** (스캐너는 의존성 없는 파이썬 파일 하나입니다)
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
+curl -fsSLO https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
 python3 scan.py .
 ```
 
 ## 무엇을 점검하나요
 
-| | 문제 |
+| 점검 항목 | 문제 |
 |---|---|
-| 🔑 | 코드나 커밋된 `.env`에 들어 있는 API 키 (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role 등) |
-| 🌐 | `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` 뒤에 둔 비밀 값 (이 접두사는 곧 공개입니다) |
-| 🗄️ | Row Level Security가 꺼진 Supabase 테이블, `using (true)` 정책 |
-| 🪣 | RLS를 건너뛰는 Supabase 뷰, 개인 파일이 담긴 공개 스토리지 버킷, 누구나 호출할 수 있는 엣지 함수 |
-| 🪪 | 서비스 롤 키로 요청에 담긴 id의 행을 가져오면서 소유자를 확인하지 않는 서버 코드 |
-| 🚪 | 서비스 롤 키를 쓰면서 호출자를 확인하지 않는 관리자 API, 누구에게나 행 전체를 돌려주는 `security definer` 함수 |
-| 🏷️ | 결제 금액을 브라우저에서 받는 체크아웃 코드 |
-| 🧑‍💼 | "로그인만 했는지"만 확인하는 정책, `user_metadata`를 믿는 정책, 사용자가 자기 `role`을 바꿀 수 있는 프로필 테이블 |
-| 🔥 | 열려 있거나, 테스트 모드이거나, 로그인만 하면 누구나 쓸 수 있는 Firebase 규칙 |
-| 💳 | 서명을 검증하지 않는 Stripe 웹훅 |
-| 🤖 | 브라우저에 노출된 LLM 키, 인증과 호출 제한이 없는 AI 엔드포인트 (요금 폭탄) |
-| 🧨 | 클라이언트에서 닿는 service role 키, 문자열로 조립한 SQL, 기본값이 있는 인증 시크릿, 열린 CORS, 디버그 모드 |
-| 🧠 | 패턴으로는 찾을 수 없는 로직 버그. 에이전트가 정해진 질문 8개로 코드를 읽습니다: 누가 호출하는가, 누구의 행인가, 금액은 누가 정했는가, AI 모델이 무엇을 고를 수 있는가, 저장된 글이 어디에 표시되는가, 정책이 그 행을 실제로 언급하는가 |
+| 비밀 키 | 코드나 커밋된 `.env`에 들어 있는 API 키 (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role 등) |
+| 공개 변수 | `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` 뒤에 둔 비밀 값 (이 접두사는 곧 공개입니다) |
+| 데이터베이스 | Row Level Security가 꺼진 Supabase 테이블, `using (true)` 정책 |
+| 스토리지 | RLS를 건너뛰는 Supabase 뷰, 개인 파일이 담긴 공개 스토리지 버킷, 누구나 호출할 수 있는 엣지 함수 |
+| 소유권 | 서비스 롤 키로 요청에 담긴 id의 행을 가져오면서 소유자를 확인하지 않는 서버 코드 |
+| 관리자 권한 | 서비스 롤 키를 쓰면서 호출자를 확인하지 않는 관리자 API, 누구에게나 행 전체를 돌려주는 `security definer` 함수 |
+| 가격 | 결제 금액을 브라우저에서 받는 체크아웃 코드 |
+| 인증 정책 | "로그인만 했는지"만 확인하는 정책, `user_metadata`를 믿는 정책, 사용자가 자기 `role`을 바꿀 수 있는 프로필 테이블 |
+| Firebase | 열려 있거나, 테스트 모드이거나, 로그인만 하면 누구나 쓸 수 있는 Firebase 규칙 |
+| 결제 | 서명을 검증하지 않는 Stripe 웹훅 |
+| AI 사용량 | 브라우저에 노출된 LLM 키, 인증과 호출 제한이 없는 AI 엔드포인트 (요금 폭탄) |
+| 서버 설정 | 클라이언트에서 닿는 service role 키, 문자열로 조립한 SQL, 기본값이 있는 인증 시크릿, 열린 CORS, 디버그 모드 |
+| 비즈니스 로직 | 패턴으로는 찾을 수 없는 로직 버그. 에이전트가 정해진 질문 8개로 코드를 읽습니다: 누가 호출하는가, 누구의 행인가, 금액은 누가 정했는가, AI 모델이 무엇을 고를 수 있는가, 저장된 글이 어디에 표시되는가, 정책이 그 행을 실제로 언급하는가 |
 
 ## 실제 배포본에서 증명합니다
 
@@ -103,7 +103,7 @@ python3 scan.py .
 ```
 > 내 앱이 https://myapp.example 에 올라가 있는데 노출된 거 있어?
 
-## Guardmeerkat: 🛑 지금 노출되어 있음
+## Guardmeerkat: 지금 노출되어 있음
 
 1. 누구나 `profiles` 테이블(312행)을 읽을 수 있음: email, full_name 포함
 ```
@@ -138,7 +138,7 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 
 ## 출시 후에도 지켜봅니다
 
-- **GitHub Action**: `uses: KooEric/guardmeerkat@v0.6.0` 한 줄로 확정된 심각한 문제가 있으면 빌드를 실패시킵니다. SARIF로 Security 탭에도 표시할 수 있습니다.
+- **GitHub Action**: `uses: Meerkatia/guardmeerkat@v0.6.0` 한 줄로 확정된 심각한 문제가 있으면 빌드를 실패시킵니다. SARIF로 Security 탭에도 표시할 수 있습니다.
 - **커밋 전 훅**: pre-commit 프레임워크나 일반 git 훅으로 키가 커밋되기 전에 막습니다.
 - **지워도 사라지지 않습니다**: `scan.py --history`는 한 번 커밋됐다가 지워진 키를 git 히스토리에서 찾아냅니다. 이런 키는 반드시 교체해야 합니다.
 
@@ -161,7 +161,7 @@ python3 skills/guardmeerkat/scripts/skillscan.py ./some-skill
 결과는 실행 요약 페이지에도 표시됩니다. 워크플로를 `.github/workflows/guardmeerkat.yml`로 저장하면 내 README에 결과 배지를 달 수 있습니다. 배지는 GitHub가 만들며 마지막 실제 실행 결과를 보여 줍니다.
 
 ```markdown
-[![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/KooEric/guardmeerkat)
+[![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/Meerkatia/guardmeerkat)
 ```
 Before: NO-GO  ->  After: GO
   fixed 3, remaining 0, new 0

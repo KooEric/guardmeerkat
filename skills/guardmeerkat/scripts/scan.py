@@ -1042,7 +1042,7 @@ def to_sarif(findings: list[Finding]) -> dict:
                                   "help": {"text": f.why + " Fix: " + f.fix}})
     return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
             "runs": [{"tool": {"driver": {"name": "guardmeerkat", "version": VERSION,
-                                          "informationUri": "https://github.com/KooEric/guardmeerkat", "rules": list(rules.values())}},
+                                          "informationUri": "https://github.com/Meerkatia/guardmeerkat", "rules": list(rules.values())}},
                       "results": [{"ruleId": f.rule, "level": level[f.severity],
                                    "message": {"text": f"{f.title}. {f.why} Fix: {f.fix}"},
                                    "partialFingerprints": {"guardmeerkat/v1": f.fingerprint},
@@ -1065,8 +1065,7 @@ def load_ignore(root: str) -> set[str]:
 def render(findings, verdict, stack, comparing=False) -> str:
     """The report a person reads: what to fix first, what to look at, what is probably fine, and what to do next."""
     import textwrap
-    icon = {"NO-GO": "🛑", "CHECK": "🟡", "GO": "✅"}[verdict]
-    out = [f"{icon} guardmeerkat {VERSION}: {verdict}   (stack: {', '.join(stack) or 'unknown'})"]
+    out = [f"guardmeerkat {VERSION}: {verdict}   (stack: {', '.join(stack) or 'unknown'})"]
     fix_now = [f for f in findings if f.confidence == "confirmed" and SEV_ORDER[f.severity] >= 2]
     look = [f for f in findings if f not in fix_now and SEV_ORDER[f.severity] >= 1]
     notes = [f for f in findings if SEV_ORDER[f.severity] == 0]
@@ -1195,7 +1194,7 @@ def main(argv=None) -> int:
         print(f"\nBefore: {compare['before_verdict']}  ->  After: {verdict}")
         print(f"  fixed {len(compare['fixed'])}, remaining {len(compare['remaining'])}, new {len(compare['new'])}")
         for f in compare["fixed"]:
-            print(f"  ✓ fixed   {f['rule']} {f['title']}  ({f['file']})")
+            print(f"  fixed   {f['rule']} {f['title']}  ({f['file']})")
         for f in compare["new"]:
             print(f"  ! new     {f['rule']} {f['title']}  ({f['file']}:{f['line']})")
     return 1 if nogo else 0

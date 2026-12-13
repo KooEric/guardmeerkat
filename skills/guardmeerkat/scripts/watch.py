@@ -115,14 +115,14 @@ def run(roots: list[str], files: list[str], state_file: str) -> dict:
 def describe(res: dict) -> str:
     lines = []
     for u, fs in res["blocked"].items():
-        lines.append(f"🛑 DO NOT TRUST {u}")
+        lines.append(f"DO NOT TRUST {u}")
         for f in fs[:4]:
             if f.confidence == "confirmed":
                 lines.append(f"     {f.rule} {f.title}  ({os.path.basename(f.file)}:{f.line})")
     # on the very first run everything is "new"; only shout about confirmed problems then
     if not res["first_run"]:
         for u, fs in res["review"].items():
-            lines.append(f"🟡 worth a look: {u}  ({len(fs)} lead{'s' if len(fs) != 1 else ''}: {', '.join(sorted({f.rule for f in fs}))})")
+            lines.append(f"REVIEW: {u}  ({len(fs)} lead{'s' if len(fs) != 1 else ''}: {', '.join(sorted({f.rule for f in fs}))})")
     return "\n".join(lines)
 
 
@@ -173,7 +173,7 @@ def main(argv=None) -> int:
             }}))
         return 0
     print(f"guardmeerkat watch: {len(res['changed'])} new or changed of {res['units']} installed")
-    print(text or "✅ nothing to worry about in what changed")
+    print(text or "No findings in changed items")
     return 1 if res["blocked"] else 0
 
 

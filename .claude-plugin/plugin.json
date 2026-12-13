@@ -4,8 +4,8 @@
   "description": "Pre-launch security check for AI-built apps: leaked keys, open Supabase/Firebase data, unverified Stripe webhooks, LLM bill abuse. Verified findings only, GO / NO-GO verdict.",
   "version": "0.6.0",
   "author": { "name": "KooEric", "url": "https://github.com/KooEric" },
-  "homepage": "https://github.com/KooEric/guardmeerkat",
-  "repository": "https://github.com/KooEric/guardmeerkat",
+  "homepage": "https://github.com/Meerkatia/guardmeerkat",
+  "repository": "https://github.com/Meerkatia/guardmeerkat",
   "license": "MIT",
   "keywords": ["security", "vibe-coding", "supabase", "firebase", "stripe", "audit"]
 }

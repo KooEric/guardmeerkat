@@ -12,7 +12,7 @@ class InstallGuideTest(unittest.TestCase):
         market = json.loads(manifest.read_text(encoding="utf-8"))
         plugin = market["plugins"][0]["name"]
         commands = (
-            "codex plugin marketplace add KooEric/guardmeerkat\n"
+            "codex plugin marketplace add Meerkatia/guardmeerkat\n"
             f"codex plugin add {plugin}@{market['name']}\n"
             "codex plugin list"
         )

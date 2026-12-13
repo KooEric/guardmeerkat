@@ -448,8 +448,7 @@ def main(argv=None) -> int:
         with open(a.json_out, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
     if not a.quiet:
-        icon = {"EXPOSED": "🛑", "CHECK": "🟡", "NOTHING-EXPOSED": "✅"}[verdict]
-        print(f"{icon} guardmeerkat liveprobe {VERSION}: {verdict}  ({len(p.findings)} findings, {p.requests} read-only requests to {p.base})")
+        print(f"guardmeerkat liveprobe {VERSION}: {verdict}  ({len(p.findings)} findings, {p.requests} read-only requests to {p.base})")
         for f in p.findings:
             tag = "" if f.confidence == "confirmed" else " (verify)"
             print(f"  [{f.severity.upper():8}] {f.rule} {f.title}{tag}\n             {f.where}  {f.evidence}\n             fix: {f.fix}")

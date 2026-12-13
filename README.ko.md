@@ -1,8 +1,8 @@
 <div align="center">
 
-<a href="https://kooeric.github.io/ko/meerkatia/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
+<a href="https://meerkatia.github.io/ko/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[설치](https://kooeric.github.io/ko/meerkatia/#install) · [통합 데모](https://kooeric.github.io/ko/meerkatia/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/guardmeerkat/)
+[설치](https://meerkatia.github.io/ko/#install) · [통합 데모](https://meerkatia.github.io/ko/#demo) · [사용 가이드](https://meerkatia.github.io/ko/projects/guardmeerkat/)
 
 </div>
 

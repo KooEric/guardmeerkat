@@ -1,8 +1,8 @@
 <div align="center">
 
-<a href="https://kooeric.github.io/meerkatia/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
+<a href="https://meerkatia.github.io/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[Install](https://kooeric.github.io/meerkatia/#install) · [Demo](https://kooeric.github.io/meerkatia/#demo) · [Guide](https://kooeric.github.io/projects/guardmeerkat/)
+[Install](https://meerkatia.github.io/#install) · [Demo](https://meerkatia.github.io/#demo) · [Guide](https://meerkatia.github.io/projects/guardmeerkat/)
 
 </div>
 

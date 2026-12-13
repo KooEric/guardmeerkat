@@ -1,12 +1,12 @@
 <div align="center">
 
-<a href="https://kooeric.github.io/ko/"><img src="assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+<a href="https://kooeric.github.io/ko/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
 [설치](https://kooeric.github.io/ko/#install) · [통합 데모](https://kooeric.github.io/ko/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/guardmeerkat/)
 
 </div>
 
-<p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
+<p align="center"><img src="assets/meerkatia.webp" width="128" height="128" alt="Meerkatia · 감시탑 · 파수꾼"></p>
 <h1 align="center">guardmeerkat</h1>
 <p align="center"><b>출시 전에 누군가는 보초를 서야 합니다.</b><br>
 AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-GO 판정, 그리고 코드에서 실제로 확인된 문제만 알려 줍니다.</p>

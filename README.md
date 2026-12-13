@@ -1,12 +1,12 @@
 <div align="center">
 
-<a href="https://kooeric.github.io/"><img src="assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+<a href="https://kooeric.github.io/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
 [Install](https://kooeric.github.io/#install) · [Demo](https://kooeric.github.io/#demo) · [Guide](https://kooeric.github.io/projects/guardmeerkat/)
 
 </div>
 
-<p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
+<p align="center"><img src="assets/meerkatia.webp" width="128" height="128" alt="Meerkatia · Watchtower · Lookout"></p>
 <h1 align="center">guardmeerkat</h1>
 <p align="center"><b>Someone should be on lookout before you ship.</b><br>
 A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>

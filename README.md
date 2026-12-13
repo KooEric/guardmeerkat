@@ -8,7 +8,7 @@
 
 <p align="center"><img src="assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · Watchtower · Lookout"></p>
 <h1 align="center">guardmeerkat</h1>
-<h3 align="center">Vibe code. Look before you ship.</h3>
+<h3 align="center">Your AI built an app. Is it safe to ship?</h3>
 <p align="center">A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
 
 <p align="center">

@@ -1,12 +1,12 @@
 <div align="center">
 
-<a href="https://kooeric.github.io/"><img src="assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+<a href="https://meerkatia.github.io/"><img src="assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[Install](https://kooeric.github.io/#install) · [Demo](https://kooeric.github.io/#demo) · [Guide](https://kooeric.github.io/projects/guardmeerkat/)
+[Install](https://meerkatia.github.io/#install) · [Demo](https://meerkatia.github.io/#demo) · [Guide](https://meerkatia.github.io/projects/guardmeerkat/)
 
 </div>
 
-<p align="center"><img src="assets/icon.svg" width="88" alt="guardmeerkat"></p>
+<p align="center"><img src="assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · Watchtower · Lookout"></p>
 <h1 align="center">guardmeerkat</h1>
 <p align="center"><b>Someone should be on lookout before you ship.</b><br>
 A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
@@ -19,10 +19,10 @@ A security lookout for AI-built apps and the skills you give your agent. One que
 </p>
 
 <p align="center">
-<a href="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml"><img src="https://github.com/KooEric/guardmeerkat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<a href="https://github.com/KooEric/guardmeerkat/releases"><img src="https://img.shields.io/github/v/release/KooEric/guardmeerkat" alt="release"></a>
+<a href="https://github.com/Meerkatia/guardmeerkat/actions/workflows/ci.yml"><img src="https://github.com/Meerkatia/guardmeerkat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/Meerkatia/guardmeerkat/releases"><img src="https://img.shields.io/github/v/release/Meerkatia/guardmeerkat" alt="release"></a>
 <img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="zero dependencies">
-<a href="LICENSE"><img src="https://img.shields.io/github/license/KooEric/guardmeerkat" alt="license"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/Meerkatia/guardmeerkat" alt="license"></a>
 </p>
 
 ---
@@ -35,7 +35,7 @@ ask your agent one question:
 ```
 
 ```
-## Guardmeerkat: 🛑 NO-GO
+## Guardmeerkat: NO-GO
 
 Fix before launch (4)
 1. Anyone can read your users table · supabase/migrations/001_init.sql:1
@@ -63,7 +63,7 @@ Not checked: live infrastructure, dependencies.
 No install, no account, nothing sent anywhere. In your project folder:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
 ```
 
 <p align="center"><img src="assets/demo.gif" width="760" alt="Real guardmeerkat output on the demo app: NO-GO with eight things to fix, then after the fixes a second scan showing NO-GO to GO with 15 fixed and nothing new"></p>
@@ -91,20 +91,20 @@ Choose one method below.
 **Claude Code**
 
 ```bash
-claude plugin marketplace add KooEric/guardmeerkat
-claude plugin install guardmeerkat@guardmeerkat
+claude plugin marketplace add Meerkatia/skills
+claude plugin install guardmeerkat@meerkatia
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))
 
 ```bash
-npx skills add KooEric/guardmeerkat
+npx skills add Meerkatia/guardmeerkat
 ```
 
 **Codex plugin marketplace**
 
 ```bash
-codex plugin marketplace add KooEric/guardmeerkat
+codex plugin marketplace add Meerkatia/guardmeerkat
 codex plugin add guardmeerkat@guardmeerkat
 codex plugin list
 ```
@@ -114,7 +114,7 @@ Look for `installed, enabled`. If you see `not installed`, run the second comman
 **No agent at all** (the scanner is one Python file with zero dependencies)
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/KooEric/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
+curl -fsSLO https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
 python3 scan.py .
 ```
 
@@ -124,21 +124,21 @@ Then ask your agent "is my app safe to launch?" or run `/guardmeerkat`.
 
 The mistakes that actually get AI-built apps breached in their first week:
 
-| | Problem | Rule |
+| Area | Problem | Rule |
 |---|---|---|
-| 🔑 | API keys hardcoded or committed in `.env` (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role, …) | PF001, PF003 |
-| 🌐 | Secrets behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, which are public by definition | PF002 |
-| 🗄️ | Supabase tables without Row Level Security, policies that say `using (true)` or only check "is signed in", policies that trust `user_metadata`, and profile rows where users can edit their own `role` | PF004, PF005 |
-| 🪣 | Supabase views that skip RLS, public storage buckets holding private files, edge functions anyone can call | PF022–PF024 |
-| 🪪 | Server code that fetches a row by an id from the request with the service role key and never checks the owner | PF025 |
-| 🚪 | Admin API routes that use the service role key and never look at who is calling; `security definer` functions that hand back whole rows to any caller | PF027, PF028 |
-| 🏷️ | Checkout code that takes the price from the browser | PF026 |
-| 🔥 | Firebase rules left open, in test mode, or writable by any signed-in user | PF006 |
-| 💳 | Stripe webhooks that never verify the signature | PF007 |
-| 🤖 | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
-| 🧨 | Service-role keys reachable from client code, SQL built from strings, auth secrets with a default, open CORS, debug mode | PF009–PF014 |
-| 🧩 | Beyond Supabase: Django `SECRET_KEY` in the repo and `@csrf_exempt`, FastAPI open CORS, Convex functions with no auth check, Clerk middleware that protects nothing, Prisma `$queryRawUnsafe`, secrets inside an Expo app config, tokens accepted without a signature check | PF016–PF021 |
-| 🧠 | Logic bugs no pattern can find, which the agent reads for with eight fixed questions: who is calling, whose row is this, who decided the number, what does the AI model get to choose, where does stored text end up, does the policy actually mention the row | agent review |
+| Keys | API keys hardcoded or committed in `.env` (Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase service role, …) | PF001, PF003 |
+| Public variables | Secrets behind `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_`, which are public by definition | PF002 |
+| Database | Supabase tables without Row Level Security, policies that say `using (true)` or only check "is signed in", policies that trust `user_metadata`, and profile rows where users can edit their own `role` | PF004, PF005 |
+| Storage | Supabase views that skip RLS, public storage buckets holding private files, edge functions anyone can call | PF022–PF024 |
+| Ownership | Server code that fetches a row by an id from the request with the service role key and never checks the owner | PF025 |
+| Admin access | Admin API routes that use the service role key and never look at who is calling; `security definer` functions that hand back whole rows to any caller | PF027, PF028 |
+| Pricing | Checkout code that takes the price from the browser | PF026 |
+| Firebase | Firebase rules left open, in test mode, or writable by any signed-in user | PF006 |
+| Payments | Stripe webhooks that never verify the signature | PF007 |
+| AI usage | LLM keys in the browser, and AI endpoints with no auth or rate limit (surprise bills) | PF008, PF013 |
+| Server config | Service-role keys reachable from client code, SQL built from strings, auth secrets with a default, open CORS, debug mode | PF009–PF014 |
+| Frameworks | Beyond Supabase: Django `SECRET_KEY` in the repo and `@csrf_exempt`, FastAPI open CORS, Convex functions with no auth check, Clerk middleware that protects nothing, Prisma `$queryRawUnsafe`, secrets inside an Expo app config, tokens accepted without a signature check | PF016–PF021 |
+| Business logic | Logic bugs no pattern can find, which the agent reads for with eight fixed questions: who is calling, whose row is this, who decided the number, what does the AI model get to choose, where does stored text end up, does the policy actually mention the row | agent review |
 
 ## How it stays honest
 
@@ -224,7 +224,7 @@ against that baseline, so you see what actually changed instead of a promise:
 ```
 Before: NO-GO  ->  After: GO
   fixed 3, remaining 0, new 0
-  ✓ fixed   PF005 RLS policy lets anyone delete every row  (supabase/migrations/001_init.sql)
+  fixed   PF005 RLS policy lets anyone delete every row  (supabase/migrations/001_init.sql)
 ```
 
 ```bash
@@ -241,7 +241,7 @@ Give it the URL of an app you own:
 ```
 > my app is live at https://myapp.example, is it exposed?
 
-## Guardmeerkat: 🛑 EXPOSED RIGHT NOW
+## Guardmeerkat: EXPOSED RIGHT NOW
 
 1. Anyone can read table `profiles` (312 rows), including email, full_name
    What can happen: the anon key in your page source lets any visitor download these rows today.
@@ -259,18 +259,18 @@ without `--i-own-this`, and the agent is told to ask you first. Only test apps y
 Skills, plugins and MCP servers run with your agent's permissions, and anyone can publish one.
 Ask "are my installed skills safe?" or "is this skill safe to install?" and Guardmeerkat checks them too:
 
-| | Problem | Rule |
+| Area | Problem | Rule |
 |---|---|---|
-| 🎭 | Prompt injection, and instructions to hide actions from you | SK001 |
-| 📤 | Instructions or scripts that send your files, keys or chats somewhere | SK002 |
-| 🌩️ | `curl … \| sh` and other remote payloads | SK003 |
-| 🗝️ | Reading `~/.ssh`, cloud credentials, keychains, browser cookies | SK004 |
-| 🕳️ | Encoded commands, invisible Unicode, instructions hidden in comments | SK005, SK007 |
-| 📦 | Install hooks, unpinned `npx`/`uvx` MCP servers, plain-http servers, keys in config | SK006, SK008 |
-| 🔓 | Skills that try to loosen their own permissions | SK009 |
-| 🪤 | A "required tool" to download and run first, from a paste site, free-hosting page or password-protected archive | SK011 |
-| 🐚 | Reverse shells and root backdoors | SK012 |
-| 🧩 | Two of the above that fit together, such as "do not tell the user" plus a download | SK010 |
+| Instructions | Prompt injection, and instructions to hide actions from you | SK001 |
+| Data export | Instructions or scripts that send your files, keys or chats somewhere | SK002 |
+| Downloads | `curl … \| sh` and other remote payloads | SK003 |
+| Credentials | Reading `~/.ssh`, cloud credentials, keychains, browser cookies | SK004 |
+| Obfuscation | Encoded commands, invisible Unicode, instructions hidden in comments | SK005, SK007 |
+| Dependencies | Install hooks, unpinned `npx`/`uvx` MCP servers, plain-http servers, keys in config | SK006, SK008 |
+| Permissions | Skills that try to loosen their own permissions | SK009 |
+| Tool setup | A "required tool" to download and run first, from a paste site, free-hosting page or password-protected archive | SK011 |
+| Shell access | Reverse shells and root backdoors | SK012 |
+| Combined risks | Two of the above that fit together, such as "do not tell the user" plus a download | SK010 |
 
 It reads what the agent reads (each `SKILL.md` and the files beside it, commands, hooks, MCP and plugin configs), not READMEs or tests.
 Measured on public data: all 45 skills of a published collection of real malicious skills are marked DO-NOT-TRUST, and none of
@@ -300,7 +300,7 @@ python3 skills/guardmeerkat/scripts/watch.py     # scan what changed since the l
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }            # full history, for the deleted-secrets check
-- uses: KooEric/guardmeerkat@v0.6.0
+- uses: Meerkatia/guardmeerkat@v0.6.0
   with: { history: "true", sarif: guardmeerkat.sarif }
 - uses: github/codeql-action/upload-sarif@v3   # optional: show findings in the Security tab
   if: always()
@@ -310,14 +310,14 @@ python3 skills/guardmeerkat/scripts/watch.py     # scan what changed since the l
 The report also appears on the run's summary page. Save the workflow as `.github/workflows/guardmeerkat.yml` and you can show its result on your own README; the badge comes from GitHub and reflects the last real run:
 
 ```markdown
-[![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/KooEric/guardmeerkat)
+[![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/Meerkatia/guardmeerkat)
 ```
 
 **pre-commit** ([pre-commit.com](https://pre-commit.com)):
 
 ```yaml
 repos:
-  - repo: https://github.com/KooEric/guardmeerkat
+  - repo: https://github.com/Meerkatia/guardmeerkat
     rev: v0.6.0
     hooks: [{ id: guardmeerkat }]
 ```

@@ -91,8 +91,8 @@ Choose one method below.
 **Claude Code**
 
 ```bash
-claude plugin marketplace add Meerkatia/guardmeerkat
-claude plugin install guardmeerkat@guardmeerkat
+claude plugin marketplace add Meerkatia/skills
+claude plugin install guardmeerkat@meerkatia
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))

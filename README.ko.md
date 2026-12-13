@@ -51,8 +51,8 @@ curl -fsSL https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/
 **Claude Code**
 
 ```bash
-claude plugin marketplace add Meerkatia/guardmeerkat
-claude plugin install guardmeerkat@guardmeerkat
+claude plugin marketplace add Meerkatia/skills
+claude plugin install guardmeerkat@meerkatia
 ```
 
 **Codex, Cursor, Gemini CLI, Copilot 등** ([skills CLI](https://skills.sh) 사용)

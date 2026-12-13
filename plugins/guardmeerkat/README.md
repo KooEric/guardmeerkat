@@ -1,5 +1,7 @@
 # Guardmeerkat plugin for Claude Code
 
+**Your AI built an app. Is it safe to ship?**
+
 Guardmeerkat is a pre-launch security check for apps built with AI tools. Ask Claude whether
 your app is safe to launch, and it scans the project, verifies every lead by reading the code,
 and answers with a GO or NO-GO verdict and a short list of confirmed problems with fixes you

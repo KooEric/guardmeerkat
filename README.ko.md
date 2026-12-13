@@ -8,8 +8,8 @@
 
 <p align="center"><img src="assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · 감시탑 · 파수꾼"></p>
 <h1 align="center">guardmeerkat</h1>
-<p align="center"><b>출시 전에 누군가는 보초를 서야 합니다.</b><br>
-AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-GO 판정, 그리고 코드에서 실제로 확인된 문제만 알려 줍니다.</p>
+<h3 align="center">바이브 코딩으로 만들고, 출시 전에 살핀다</h3>
+<p align="center">AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-GO 판정, 그리고 코드에서 실제로 확인된 문제만 알려 줍니다.</p>
 
 <p align="center"><a href="README.md">English</a></p>
 

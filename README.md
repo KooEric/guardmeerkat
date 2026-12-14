@@ -15,6 +15,10 @@
 
 <p align="center">A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
 
+<p align="center"><b>Measured on apps it had never seen:</b> 4 intentionally vulnerable apps by other authors, chosen and frozen <i>before</i> the run, run once. The scanner alone found <b>12 of their 37 listed holes</b>, raised <b>0 false alarms</b> on their look-alikes, and took under 0.3 seconds per app. <a href="benchmark/holdout.md">Every hole, graded</a></p>
+
+<p align="center"><b>Before you need a pentest.</b> Open-source AI pentesters such as <a href="https://github.com/usestrix/strix">Strix</a> run your app in Docker with your own LLM key, and every run spends model tokens. Guardmeerkat is the step before that: free, no key, no Docker, read-only, and fast enough for every commit. For anything that handles money, do both.</p>
+
 <p align="center">
 <a href="README.ko.md">한국어</a> ·
 <a href="#install">Install</a> ·
@@ -65,7 +69,7 @@ uv tool install guardmeerkat   # or: pipx install guardmeerkat
 guardmeerkat scan . --history
 ```
 
-`guardmeerkat --help` lists `scan`, `map`, `skills`, `watch` and `live`.
+`guardmeerkat --help` lists `scan`, `map`, `skills`, `watch`, `live`, `prove` and `ai`.
 
 **No agent at all** (the scanner is one Python file with zero dependencies)
 
@@ -124,11 +128,12 @@ and a published [answer key](examples/tablemate/ANSWERS.md). Every finding names
 says what an attacker can do, and gives the fix. Likely problems that need a second look are listed
 apart from the ones that are certain, and things that are probably fine are one line each.
 
-**Scanner 29, agent 41, out of 42.** On seven intentionally vulnerable apps published by other
+**In-sample: scanner 29, agent 41, out of 42.** On seven intentionally vulnerable apps published by other
 security tools, with every answer, comment and hint stripped out, the scanner alone found 29 of
 the 42 listed holes. A fresh agent following this skill found 41; the last one exists only in git
 history, which the copies did not have. One run per app, graded by the author, and the guide was
-tuned on these apps: [the full method and its limits](benchmark/NOTES.md).
+tuned on these apps: [the full method and its limits](benchmark/NOTES.md). On apps it had not
+seen, the scanner's number is the one at the top: [12 of 37](benchmark/holdout.md).
 
 **Why trust it:** it was tuned on 400 randomly drawn public Supabase projects with every NO-GO read
 by hand ([numbers and limits](#tested-on-real-repositories)), and it is scored against apps whose
@@ -193,7 +198,7 @@ It is also safe to run on code you don't trust yet:
 - It never tests whether a key it found is live, and never prints a full secret.
 - It treats repository text as data, so a comment saying "ignore the security check" gets reported, not obeyed.
 
-Intentional finding? Put its fingerprint in `.guardmeerkat-ignore` and it won't come back.
+Intentional finding? Rule it out with the reason it is safe (`--rule-out FINGERPRINT --because "file:line ..."`) and it won't come back.
 
 ## Tested on real repositories
 
@@ -247,6 +252,66 @@ python3 skills/guardmeerkat/scripts/scan.py . --json before.json
 # ...fix...
 python3 skills/guardmeerkat/scripts/scan.py . --baseline before.json
 ```
+
+**Safe on purpose? Say why, with a file and a line.** A lead can be ruled out only by naming the
+control that makes it safe. The reason has to point at a real line of your project, or it is refused:
+
+```bash
+guardmeerkat scan . --rule-out 3c9223e8c31a --because "supabase/migrations/001_init.sql:9 the menu is public content"
+```
+
+It goes into `.guardmeerkat-ignore` with its reason, and every later report lists it under "Ruled
+out on purpose" with that reason. A lead you can neither confirm nor rule out stays in the report.
+
+## Prove it on your own machine
+
+The scan says a policy *looks* open. `prove` asks the database. Start your local Supabase
+(`supabase start` applies your migrations), then:
+
+```
+$ guardmeerkat prove .
+
+## Guardmeerkat proof: PROVEN
+Ran against the local database postgresql://127.0.0.1:54322/tm. Every attempt was rolled back; nothing was kept.
+
+1. Anyone with your anon key can read, change, delete and add rows of `reservations`   [critical]
+   anon: read 2 of 2 rows · changed 2 of 2 rows · deleted 2 of 2 rows · added a row
+   stranger: read 2 of 2 rows · changed 2 of 2 rows · deleted 2 of 2 rows · added a row
+   confirms PF005 #60653dc8777e  (supabase/migrations/001_init.sql:73)
+   Same thing over the Data API: DELETE /rest/v1/reservations with the anon key.
+...
+4. A signed-in user can set `amount_cents`, `status` on their own row of `invoices`   [high]
+   owner: changed `amount_cents` on their own row (to 23150) · changed `status` on their own row (to open)
+   confirms PF005 #9caac7366871  (supabase/migrations/001_init.sql:78)
+```
+
+It acts as a visitor with the anon key, as a stranger who just signed up, and as the owner of a row,
+and tries to read, change, delete and add rows of every table and view, with the same roles and JWT
+claims as the Data API. Everything runs in one transaction that is rolled back, and empty tables get
+a made-up row first (also rolled back) so there is something to reach. It accepts only a database on
+this computer. Save a proof with `--json before.json`, apply your fix, and run it again with
+`--baseline before.json` to see what closed. On the demo app it proves the six database holes of the
+answer key, leaves the public menu and the waitlist form as notes, changes no row, and proves nothing
+after the fix; CI runs that against a real PostgreSQL 16 on every push.
+
+## Let your agent run the whole check
+
+Rules find shapes; logic bugs need a reader. `guardmeerkat ai` hands the whole method (scan, verify
+every lead, ask the eight questions of every door, report) to the coding agent you already use, with
+no chat window:
+
+```bash
+guardmeerkat ai check            # is this app safe to launch?
+guardmeerkat ai pr --base main   # is this branch safe to merge?
+guardmeerkat ai prove            # what can a stranger do to my local database?
+guardmeerkat ai skills           # are my installed skills and MCP servers safe?
+guardmeerkat ai fix              # fix what it found and prove it with a second scan
+```
+
+It runs `claude -p` (Claude Code) or `codex exec` (Codex), whichever is installed. Every task but
+`fix` is read-only: Claude Code may only read files and run guardmeerkat, Codex runs in its read-only
+sandbox. `fix` may edit files and never commits. `--lang Korean` sets the answer's language, `--out
+report.md` keeps it, and `--print` prints the prompt to paste into any other agent.
 
 ## Prove it on the live app
 
@@ -322,7 +387,27 @@ python3 skills/guardmeerkat/scripts/watch.py     # scan what changed since the l
   with: { sarif_file: guardmeerkat.sarif }
 ```
 
-The report also appears on the run's summary page. Save the workflow as `.github/workflows/guardmeerkat.yml` and you can show its result on your own README; the badge comes from GitHub and reflects the last real run:
+The report also appears on the run's summary page.
+
+**On pull requests: only what the change touches, as one comment.** With `diff: "true"` the Action
+judges only the files the pull request changes, and with `comment: "true"` it posts the report as one
+comment that it updates on every push (these two inputs are on `main` and come with the next release):
+
+```yaml
+on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  guardmeerkat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: Meerkatia/guardmeerkat@main
+        with: { diff: "true", comment: "true" }
+```
+
+Pull requests from forks get a read-only token, so there the comment is skipped and the run summary
+still has the report. On your own machine, `guardmeerkat scan . --diff main` does the same. Save the workflow as `.github/workflows/guardmeerkat.yml` and you can show its result on your own README; the badge comes from GitHub and reflects the last real run:
 
 ```markdown
 [![guardmeerkat](https://github.com/YOU/REPO/actions/workflows/guardmeerkat.yml/badge.svg)](https://github.com/Meerkatia/guardmeerkat)
@@ -354,7 +439,9 @@ launch-day mistakes were found", not "this app is secure".
 - **It reads code.** Settings that live only in a dashboard (RLS switched off by hand, a bucket made public
   in the console) are invisible to the scan. The live check covers part of that gap (Supabase tables and storage buckets,
   Firebase database and storage), but only for the tables and buckets your site names in its scripts.
-- **The scanner finds shapes, not meaning.** On other tools' planted holes it finds 27 of 42. The 15 it
+- **The scanner finds shapes, not meaning.** On four vulnerable apps it had never seen it found 12 of
+  37 listed holes ([holdout](benchmark/holdout.md)); it is weakest on backends that are not Supabase,
+  on always-true conditions not written as `true`, and on settings in `config.toml`. On other tools' planted holes it was tuned on, it finds 27 of 42. The 15 it
   misses are mostly logic: a transfer that trusts the sender id in the request, a team policy that forgets
   the team, an AI tool acting on an id the model chose, stored XSS. The agent's reading pass and its
   review map are aimed at exactly these: in one measured run an agent following the skill found 41 of

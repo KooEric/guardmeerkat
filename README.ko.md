@@ -9,6 +9,10 @@
 <p align="center"><img src="assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · 감시탑 · 파수꾼"></p>
 <h1 align="center">guardmeerkat</h1>
 <h3 align="center">AI가 앱을 만들었다. 지금 출시해도 될까?</h3>
+
+<p align="center"><img src="assets/terminal/guardmeerkat.gif" width="760" alt="실제 Bash 실행: dashboard.js가 import.meta.env.VITE_STRIPE_SECRET_KEY를 읽고, 스캐너가 NO-GO와 치명 1건(dashboard.js:2, PF002, 공개 환경 변수로 노출된 비밀키 VITE_STRIPE_SECRET_KEY)을 이유와 고치는 법과 함께 출력한 뒤 종료 코드 1로 끝나는 장면"></p>
+<p align="center"><sub>실제 Bash 실행 기록입니다. 공개 환경 변수에 들어간 Stripe 비밀키를 NO-GO로 잡고 파일, 줄, 고치는 법을 알려 줍니다. <a href="https://github.com/Meerkatia/meerkatia.github.io/tree/main/_demo/terminal">녹화 방법</a></sub></p>
+
 <p align="center">AI로 만든 앱을 위한 출시 전 보안 점검. 명령어 하나, GO / NO-GO 판정, 그리고 코드에서 실제로 확인된 문제만 알려 줍니다.</p>
 
 <p align="center"><a href="README.md">English</a></p>
@@ -21,28 +25,6 @@
 </p>
 
 ---
-
-Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올리기 전에 에이전트에게 한 가지만 물어보세요.
-
-```
-> 내 앱 출시해도 안전해?
-```
-
-## 10초 만에 써 보기
-
-설치도 계정도 필요 없고, 어디로도 전송하지 않습니다. 프로젝트 폴더에서:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
-```
-
-<p align="center"><img src="assets/demo.gif" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO와 고칠 것 8개, 그리고 수정 후 다시 스캔해 NO-GO에서 GO로 바뀌고 15개가 고쳐진 화면"></p>
-
-위 화면은 구멍을 일부러 심고 [정답지](examples/tablemate/ANSWERS.md)를 공개한 데모 앱 [`examples/tablemate`](examples/tablemate)의 실제 결과입니다. 모든 항목에 파일과 줄, 공격자가 할 수 있는 일, 고치는 방법이 붙습니다. 확실한 문제와 확인이 필요한 문제를 나눠 보여 주고, 괜찮아 보이는 것은 한 줄로만 적습니다.
-
-**스캐너 29개, 에이전트 41개, 전체 42개.** 다른 보안 도구들이 일부러 취약하게 만들어 공개한 앱 7개에서 정답과 주석, 힌트를 모두 지운 뒤 쟀습니다. 스캐너만으로는 목록의 구멍 42개 중 29개를 찾았고, 이 스킬을 따라 점검한 에이전트는 41개를 찾았습니다. 남은 하나는 git 히스토리에만 있는 키인데 사본에는 히스토리가 없었습니다. 앱마다 한 번씩만 돌렸고, 채점은 만든 사람이 했으며, 안내는 이 앱들을 보고 다듬은 것입니다. [방법과 한계](benchmark/NOTES.md)에 전부 적었습니다.
-
-**믿을 수 있는 이유:** 무작위로 뽑은 공개 Supabase 프로젝트 400개로 다듬었고 NO-GO는 전부 사람이 읽어 확인했습니다([수치와 한계](#실제-저장소로-검증했습니다)). 그리고 구멍을 미리 아는 앱으로 채점합니다. 우리 데모 앱뿐 아니라 다른 보안 도구들이 일부러 취약하게 만들어 공개한 앱도 씁니다. 아직 못 찾는 것도 숨기지 않고 적어 둡니다.
 
 ## 설치
 
@@ -86,6 +68,30 @@ guardmeerkat scan . --history
 curl -fsSLO https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
 python3 scan.py .
 ```
+
+## 에이전트에게 물어보기
+
+Claude Code, Cursor, Lovable, Bolt, v0로 앱을 만들었다면 링크를 올리기 전에 에이전트에게 한 가지만 물어보세요.
+
+```
+> 내 앱 출시해도 안전해?
+```
+
+## 10초 만에 써 보기
+
+설치도 계정도 필요 없고, 어디로도 전송하지 않습니다. 프로젝트 폴더에서:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py | python3 - .
+```
+
+<p align="center"><img src="assets/demo.gif" width="760" alt="데모 앱에 대한 실제 guardmeerkat 결과: NO-GO와 고칠 것 8개, 그리고 수정 후 다시 스캔해 NO-GO에서 GO로 바뀌고 15개가 고쳐진 화면"></p>
+
+위 화면은 구멍을 일부러 심고 [정답지](examples/tablemate/ANSWERS.md)를 공개한 데모 앱 [`examples/tablemate`](examples/tablemate)의 실제 결과입니다. 모든 항목에 파일과 줄, 공격자가 할 수 있는 일, 고치는 방법이 붙습니다. 확실한 문제와 확인이 필요한 문제를 나눠 보여 주고, 괜찮아 보이는 것은 한 줄로만 적습니다.
+
+**스캐너 29개, 에이전트 41개, 전체 42개.** 다른 보안 도구들이 일부러 취약하게 만들어 공개한 앱 7개에서 정답과 주석, 힌트를 모두 지운 뒤 쟀습니다. 스캐너만으로는 목록의 구멍 42개 중 29개를 찾았고, 이 스킬을 따라 점검한 에이전트는 41개를 찾았습니다. 남은 하나는 git 히스토리에만 있는 키인데 사본에는 히스토리가 없었습니다. 앱마다 한 번씩만 돌렸고, 채점은 만든 사람이 했으며, 안내는 이 앱들을 보고 다듬은 것입니다. [방법과 한계](benchmark/NOTES.md)에 전부 적었습니다.
+
+**믿을 수 있는 이유:** 무작위로 뽑은 공개 Supabase 프로젝트 400개로 다듬었고 NO-GO는 전부 사람이 읽어 확인했습니다([수치와 한계](#실제-저장소로-검증했습니다)). 그리고 구멍을 미리 아는 앱으로 채점합니다. 우리 데모 앱뿐 아니라 다른 보안 도구들이 일부러 취약하게 만들어 공개한 앱도 씁니다. 아직 못 찾는 것도 숨기지 않고 적어 둡니다.
 
 ## 무엇을 점검하나요
 

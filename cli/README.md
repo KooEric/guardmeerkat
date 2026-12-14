@@ -2,6 +2,10 @@
 
 **Your AI built an app. Is it safe to ship?**
 
+![Real Bash session: dashboard.js reads import.meta.env.VITE_STRIPE_SECRET_KEY, the scanner answers NO-GO with one critical finding, Secret exposed through public env var VITE_STRIPE_SECRET_KEY at dashboard.js:2 (PF002), explains why and how to fix it, and exits with code 1](https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/assets/terminal/guardmeerkat.gif)
+
+A real run, recorded in Bash through the skill's scanner. The `guardmeerkat scan` command runs the same code.
+
 Guardmeerkat is a pre-launch security check for apps built with AI tools. It looks for leaked
 keys, Supabase tables without row level security, open Firebase rules, Stripe webhooks without
 signature checks and paths that could run up an LLM bill, and answers GO or NO-GO. It also

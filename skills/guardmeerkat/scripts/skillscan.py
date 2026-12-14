@@ -27,13 +27,28 @@ import re
 import sys
 from dataclasses import dataclass, asdict
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 SEV_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 TEXT_EXT = {".md", ".mdx", ".json", ".yaml", ".yml", ".toml", ".sh", ".bash", ".zsh", ".js", ".cjs",
             ".mjs", ".ts", ".py", ".ps1", ".rb", ".txt"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "cache"}
 MAX_BYTES = 512_000
 SELF_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def _self_hashes() -> set:
+    """Content hashes of this skill's own files, so a byte-identical copy of the scanner (such as
+    the plugin folder's copy in this repository) is not reported for its own rule text."""
+    out = set()
+    for base, dirs, names in os.walk(SELF_DIR):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in names:
+            try:
+                with open(os.path.join(base, name), "rb") as fh:
+                    out.add(hashlib.sha256(fh.read()).hexdigest())
+            except OSError:
+                pass
+    return out
 
 DEFAULT_ROOTS = [
     "~/.claude/skills", "~/.claude/plugins", "~/.claude/commands", "~/.claude/agents",
@@ -269,11 +284,18 @@ def scan_paths(paths: list[str]) -> tuple[list[Finding], int]:
         fp = hashlib.sha1(f"{rule}|{os.path.basename(path)}|{norm}".encode()).hexdigest()[:12]
         findings.append(Finding(rule, title, sev, conf, path, ln, ev, why, fix, fp))
 
+    own = _self_hashes()
     for root in paths:
         for p in iter_files(root):
             rp = os.path.realpath(p)
             if rp.startswith(SELF_DIR + os.sep):
                 continue  # this scanner's own rule text
+            try:
+                with open(rp, "rb") as fh:
+                    if hashlib.sha256(fh.read()).hexdigest() in own:
+                        continue  # an identical copy of this skill's own files
+            except OSError:
+                pass
             t = read(p)
             if t is None:
                 continue

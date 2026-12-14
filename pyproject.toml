@@ -45,6 +45,7 @@ packages = ["cli/guardmeerkat_cli"]
 "skills/guardmeerkat/scripts/watch.py" = "guardmeerkat_cli/scripts/watch.py"
 "skills/guardmeerkat/scripts/liveprobe.py" = "guardmeerkat_cli/scripts/liveprobe.py"
 "skills/guardmeerkat/scripts/prove.py" = "guardmeerkat_cli/scripts/prove.py"
+"skills/guardmeerkat/scripts/ai.py" = "guardmeerkat_cli/scripts/ai.py"
 
 [tool.hatch.build.targets.sdist]
 include = ["/cli", "/skills/guardmeerkat/scripts/*.py", "/LICENSE", "/pyproject.toml"]

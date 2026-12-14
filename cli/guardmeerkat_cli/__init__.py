@@ -1,7 +1,7 @@
 """The guardmeerkat command line: each scanner of the Guardmeerkat skill as a subcommand.
 
 `guardmeerkat scan` is the skill's scan.py, `map` is reviewmap.py, `skills` is skillscan.py,
-`watch` is watch.py, `live` is liveprobe.py and `prove` is prove.py. The wheel carries the skill's `scripts` folder
+`watch` is watch.py, `live` is liveprobe.py, `prove` is prove.py and `ai` is ai.py. The wheel carries the skill's `scripts` folder
 unchanged, so the command and the skill run the same code.
 """
 import runpy
@@ -18,6 +18,7 @@ COMMANDS = {
     "watch": ("watch.py", "check only the skills, plugins and MCP configs that changed"),
     "live": ("liveprobe.py", "read-only check of your own deployed app (needs --i-own-this)"),
     "prove": ("prove.py", "replay a stranger's requests on your local Supabase database, rolled back"),
+    "ai": ("ai.py", "run the full check through Claude Code or Codex (check, pr, prove, skills, fix)"),
 }
 
 

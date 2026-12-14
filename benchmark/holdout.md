@@ -66,3 +66,82 @@ Left out (32 of the 36):
   and are reported as such: a code scan cannot see them.
 - One grader (Claude, for this project), reading each app's own list. The verdict for every hole is
   written down with the lead that matched it, so anyone can re-grade.
+
+## Result (run once, 2026-12-14)
+
+Scanner run on the four frozen commits with `--history`, at commit `8568eff` (rules of 0.6.1).
+Each app took under 0.3 seconds. The `prove` part was not run: this environment refused to load
+the apps' downloaded SQL into a database, so no database hole here is "proven".
+
+| | Listed holes | Found | Noted (low) | Missed | Scanner verdict |
+|---|---|---|---|---|---|
+| vibeshield-rls-demo | 7 | 5 | 1 | 1 | CHECK |
+| Clientdesk (supabase-security-audit, v0-vulnerable) | 15 | 6 | 1 | 8 | NO-GO |
+| VulnBlog (SupatestVibeDemo) | 9 | 1 | 1 | 7 | CHECK |
+| Tallybird | 6 | 0 | 0 | 6 | GO |
+| **Total** | **37** | **12** | **3** | **22** | |
+
+**12 of 37 (32%) found by the scanner alone.** Five of the 37 live only in dashboard settings
+(VulnBlog 4 to 8: a bucket, user enumeration, Realtime, password strength, open sign-up) and have no
+trace in the repository; counting only holes with code or SQL behind them, 12 of 32 (38%).
+The two look-alikes (vibeshield's public `categories` read and its server-side service-role key)
+drew no lead above a low note: 0 false alarms.
+
+For comparison, the in-sample numbers in the README (27 of 42 for the scanner, 41 of 42 with an
+agent) were measured on the apps the checks were written from. This is what the scanner does on
+apps it has not seen.
+
+### Every hole
+
+**vibeshield-rls-demo** (`b632671`)
+1. `audit_logs` readable by every signed-in user: noted, PF005 low (`001:112`).
+2. `profiles` update without `with check` (set own role): found, PF005 high (`001:100`).
+3. `get_my_org_id()` security definer without a fixed `search_path`: missed.
+4. `organizations` member-only policy overridden by `using (true)`: found, PF005 medium (`002:54`).
+5. `invoices` readable across tenants: found, PF005 medium (`002:28`).
+6. `subscriptions` without RLS: found, PF004 high (`002:36`).
+7. Stripe webhook with `verify_jwt = false` and no signature check: found, PF007 critical (`stripe-webhook/index.ts:43`).
+Look-alikes: `categories` public read, low note only; service-role key in the edge function, no lead.
+
+**Clientdesk** (`4ba9040`, tag `v0-vulnerable`)
+- F1 service-role key behind `VITE_`: found, PF002 critical (`src/lib/supabaseAdmin.ts:6`).
+- F2 `invoices` without RLS: found, PF004 critical.
+- F3 `clients` readable by every signed-in user: found, PF005 medium.
+- F4 users promote themselves to admin: found, PF005 high (`role` in `profiles`).
+- F5 `admin_platform_stats()` security definer with no role check: missed (takes no argument, so PF028 does not look at it).
+- F6 public `project-files` bucket with a `for all` storage policy and no role: missed.
+- F7 guessable invoice links: missed (logic).
+- F8 public "mark as paid" writes any column of `invoices`: missed as its own problem (the table's missing RLS is F2).
+- F9 `get_revenue_stats(p_owner)` trusts the owner id from the browser: noted, PF028 low.
+- F10 view without `security_invoker`: found, PF023 high.
+- F11 `send-invoice` edge function callable by anyone: found, PF024 high.
+- F12 stored XSS through Markdown notes: missed.
+- F13 no validation in the database or forms: missed.
+- F14 6-character passwords and no email confirmation in `supabase/config.toml`: missed (no rule reads those settings).
+- F15 `.env` in git history: missed. The key in it is Supabase's public local-development key, which the scanner skips on purpose.
+
+**VulnBlog** (`38da506`)
+1. `articles` update by anyone (`using (author_id is not null or author_id is null)`): missed; the always-true condition was not recognised.
+2. `articles` delete by anyone, same condition: missed.
+3. Unpublished articles readable: noted, PF005 low (`articles` readable by anyone).
+4. to 8. Public `avatars` bucket, user enumeration, unauthenticated Realtime, weak passwords, open sign-up: missed; none has SQL or config in the repository.
+9. `profiles` readable by anyone, emails included: found, PF005 high (`:43`).
+
+**Tallybird** (`0fa6ef7`). Its backend is its own Supabase-style Node server, not Supabase SQL.
+1. AI key in the bundle through `VITE_AI_API_KEY`: missed (the name does not say which provider).
+2. A table without row-level checks in the server's data API: missed.
+3. Invoice by id with no owner check (`/api/invoices/:id`): missed.
+4. Admin routes open to any signed-in user: missed.
+5. Public, listable file bucket: missed.
+6. AI route usable as a free proxy: missed.
+
+### What it says
+
+- The scanner is strongest where the README says it is: Supabase SQL and keys in Supabase-shaped
+  apps (11 of 16 such holes in vibeshield and Clientdesk F1 to F4, F10, F11). It is weak on
+  conditions that are always true but not written as `true`, on storage policies, on settings in
+  `config.toml`, and on any backend that is not Supabase (Tallybird: 0 of 6, verdict GO).
+- Most misses are the kind the agent's reading pass and `prove` exist for. Neither was measured
+  here, so this file makes no claim about them.
+- Under the rule above, these misses cannot be turned into rules until a new frozen set exists to
+  measure the result.

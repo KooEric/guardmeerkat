@@ -138,7 +138,7 @@ Look-alikes: `categories` public read, low note only; service-role key in the ed
 ### What it says
 
 - The scanner is strongest where the README says it is: Supabase SQL and keys in Supabase-shaped
-  apps (11 of 16 such holes in vibeshield and Clientdesk F1 to F4, F10, F11). It is weak on
+  apps (11 of its 12 finds are in vibeshield's and Clientdesk's SQL and keys). It is weak on
   conditions that are always true but not written as `true`, on storage policies, on settings in
   `config.toml`, and on any backend that is not Supabase (Tallybird: 0 of 6, verdict GO).
 - Most misses are the kind the agent's reading pass and `prove` exist for. Neither was measured

@@ -71,6 +71,15 @@ codex plugin list
 
 목록에서 `installed, enabled`를 확인하세요. 새 대화에서 “이 앱을 출시해도 안전해?”라고 물어보세요. `not installed`라면 두 번째 명령을 실행하세요.
 
+**명령줄** (같은 스캐너를 `guardmeerkat` 명령으로 씁니다. Claude 디렉터리의 Guardmeerkat 플러그인이 이 명령을 씁니다)
+
+```bash
+uv tool install guardmeerkat   # 또는 pipx install guardmeerkat
+guardmeerkat scan . --history
+```
+
+`guardmeerkat --help`가 `scan`, `map`, `skills`, `watch`, `live`를 보여 줍니다.
+
 **에이전트 없이** (스캐너는 의존성 없는 파이썬 파일 하나입니다)
 
 ```bash

@@ -1,0 +1,23 @@
+{
+  "name": "guardmeerkat",
+  "displayName": "Guardmeerkat",
+  "description": "Your AI built an app. Is it safe to ship? Check for exposed secrets, misconfigurations and risky AI skills before launch. Needs the guardmeerkat program.",
+  "icon": "./.claude-plugin/icon.png",
+  "version": "0.6.1",
+  "author": {
+    "name": "Meerkatia",
+    "url": "https://github.com/Meerkatia"
+  },
+  "homepage": "https://github.com/Meerkatia/guardmeerkat",
+  "repository": "https://github.com/Meerkatia/guardmeerkat",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/Meerkatia/guardmeerkat/tree/main/directory/guardmeerkat#where-data-goes",
+  "keywords": [
+    "security",
+    "vibe-coding",
+    "supabase",
+    "firebase",
+    "stripe",
+    "audit"
+  ]
+}

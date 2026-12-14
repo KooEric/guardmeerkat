@@ -17,6 +17,21 @@ inputs:
   sarif:
     description: Write a SARIF file at this path (upload it with github/codeql-action/upload-sarif)
     default: ""
+  diff:
+    description: >-
+      Judge only the files a pull request changes. "true" compares with the pull request's base
+      commit (use fetch-depth 0 on checkout), any other non-empty value other than "false" is used as
+      the base branch, tag or commit. Outside pull requests "true" scans everything.
+    default: "false"
+  comment:
+    description: >-
+      "true" posts the report as one pull request comment and updates it on every push. Needs
+      `permissions: pull-requests: write`. Pull requests from forks get a read-only token, so there
+      the comment is skipped with a warning and the run summary still has the report.
+    default: "false"
+  github-token:
+    description: Token for the pull request comment
+    default: ${{ github.token }}
 runs:
   using: composite
   steps:
@@ -26,15 +41,41 @@ runs:
         GM_MIN: ${{ inputs.min-severity }}
         GM_HISTORY: ${{ inputs.history }}
         GM_SARIF: ${{ inputs.sarif }}
+        GM_DIFF: ${{ inputs.diff }}
+        GM_COMMENT: ${{ inputs.comment }}
+        GM_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GM_PR: ${{ github.event.pull_request.number }}
+        GM_REPO: ${{ github.repository }}
+        GH_TOKEN: ${{ inputs.github-token }}
         GM_ROOT: ${{ github.action_path }}
       run: |
-        args=("$GM_PATH" --min-severity "$GM_MIN")
+        args=("$GM_PATH" --min-severity "$GM_MIN" --markdown "$RUNNER_TEMP/guardmeerkat.md")
         if [ "$GM_HISTORY" = "true" ]; then args+=(--history); fi
         if [ -n "$GM_SARIF" ]; then args+=(--sarif "$GM_SARIF"); fi
+        full=("${args[@]}")
+        base=""
+        if [ "$GM_DIFF" = "true" ]; then base="$GM_BASE_SHA"; elif [ -n "$GM_DIFF" ] && [ "$GM_DIFF" != "false" ]; then base="$GM_DIFF"; fi
+        if [ -n "$base" ]; then
+          if ! git -C "$GM_PATH" cat-file -e "$base^{commit}" 2>/dev/null; then
+            git -C "$GM_PATH" fetch --quiet --no-tags --depth=1 origin "$base" 2>/dev/null \
+              || echo "::warning::guardmeerkat: base commit $base is not in this checkout; set fetch-depth: 0 on actions/checkout"
+          fi
+          args+=(--diff "$base")
+        fi
         set +e
         python3 "$GM_ROOT/skills/guardmeerkat/scripts/scan.py" "${args[@]}" | tee "$RUNNER_TEMP/guardmeerkat.txt"
         code=${PIPESTATUS[0]}
+        if [ "$code" = 2 ] && [ -n "$base" ]; then
+          echo "::warning::guardmeerkat: could not compare with $base, so the whole repository was judged"
+          python3 "$GM_ROOT/skills/guardmeerkat/scripts/scan.py" "${full[@]}" | tee "$RUNNER_TEMP/guardmeerkat.txt"
+          code=${PIPESTATUS[0]}
+        fi
+        set -e
         if [ -n "$GITHUB_STEP_SUMMARY" ]; then
           { echo '```text'; cat "$RUNNER_TEMP/guardmeerkat.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        if [ "$GM_COMMENT" = "true" ] && [ -n "$GM_PR" ] && [ -s "$RUNNER_TEMP/guardmeerkat.md" ]; then
+          python3 "$GM_ROOT/tools/pr-comment.py" "$GM_REPO" "$GM_PR" "$RUNNER_TEMP/guardmeerkat.md" \
+            || echo "::warning::guardmeerkat: could not post the pull request comment (fork pull request, or missing pull-requests: write)"
         fi
         exit "$code"

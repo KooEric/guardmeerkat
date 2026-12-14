@@ -8,8 +8,12 @@
 
 <p align="center"><img src="assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · Watchtower · Lookout"></p>
 <h1 align="center">guardmeerkat</h1>
-<p align="center"><b>Someone should be on lookout before you ship.</b><br>
-A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
+<h3 align="center">Your AI built an app. Is it safe to ship?</h3>
+
+<p align="center"><img src="assets/terminal/guardmeerkat.gif" width="760" alt="Real Bash session: dashboard.js reads import.meta.env.VITE_STRIPE_SECRET_KEY, the scanner answers NO-GO with one critical finding, Secret exposed through public env var VITE_STRIPE_SECRET_KEY at dashboard.js:2 (PF002), explains why and how to fix it, and exits with code 1"></p>
+<p align="center"><sub>A real run, recorded in Bash: a Stripe secret key in a public env var, caught as NO-GO with the file, the line and the fix. <a href="https://github.com/Meerkatia/meerkatia.github.io/tree/main/_demo/terminal">How it was recorded</a></sub></p>
+
+<p align="center">A security lookout for AI-built apps and the skills you give your agent. One question, a GO / NO-GO verdict, and only findings that were verified in your code.</p>
 
 <p align="center">
 <a href="README.ko.md">한국어</a> ·
@@ -26,6 +30,53 @@ A security lookout for AI-built apps and the skills you give your agent. One que
 </p>
 
 ---
+
+## Install
+
+Choose one method below.
+
+**Claude Code**
+
+```bash
+claude plugin marketplace add Meerkatia/skills
+claude plugin install guardmeerkat@meerkatia
+```
+
+**Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))
+
+```bash
+npx skills add Meerkatia/guardmeerkat
+```
+
+**Codex plugin marketplace**
+
+```bash
+codex plugin marketplace add Meerkatia/skills
+codex plugin add guardmeerkat@meerkatia
+codex plugin list
+```
+
+Look for `installed, enabled`. If you see `not installed`, run the second command. Start a new thread in your project and ask “Is my app safe to launch?”
+
+**Command line** (the same scanners as the `guardmeerkat` command; the Guardmeerkat plugin in the Claude directory uses it)
+
+```bash
+uv tool install guardmeerkat   # or: pipx install guardmeerkat
+guardmeerkat scan . --history
+```
+
+`guardmeerkat --help` lists `scan`, `map`, `skills`, `watch` and `live`.
+
+**No agent at all** (the scanner is one Python file with zero dependencies)
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
+python3 scan.py .
+```
+
+Then ask your agent "is my app safe to launch?" or run `/guardmeerkat`.
+
+## Ask one question
 
 You built an app with Claude Code, Cursor, Lovable, Bolt or v0. It works. Before you post the link,
 ask your agent one question:
@@ -83,51 +134,6 @@ tuned on these apps: [the full method and its limits](benchmark/NOTES.md).
 by hand ([numbers and limits](#tested-on-real-repositories)), and it is scored against apps whose
 holes are known in advance: our own demo, and the intentionally vulnerable apps that other security
 tools publish. What it still misses is written down too.
-
-## Install
-
-Choose one method below.
-
-**Claude Code**
-
-```bash
-claude plugin marketplace add Meerkatia/skills
-claude plugin install guardmeerkat@meerkatia
-```
-
-**Codex, Cursor, Gemini CLI, Copilot and other agents** (via the open [skills CLI](https://skills.sh))
-
-```bash
-npx skills add Meerkatia/guardmeerkat
-```
-
-**Codex plugin marketplace**
-
-```bash
-codex plugin marketplace add Meerkatia/skills
-codex plugin add guardmeerkat@meerkatia
-codex plugin list
-```
-
-Look for `installed, enabled`. If you see `not installed`, run the second command. Start a new thread in your project and ask “Is my app safe to launch?”
-
-**Command line** (the same scanners as the `guardmeerkat` command; the Guardmeerkat plugin in the Claude directory uses it)
-
-```bash
-uv tool install guardmeerkat   # or: pipx install guardmeerkat
-guardmeerkat scan . --history
-```
-
-`guardmeerkat --help` lists `scan`, `map`, `skills`, `watch` and `live`.
-
-**No agent at all** (the scanner is one Python file with zero dependencies)
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/Meerkatia/guardmeerkat/main/skills/guardmeerkat/scripts/scan.py
-python3 scan.py .
-```
-
-Then ask your agent "is my app safe to launch?" or run `/guardmeerkat`.
 
 ## What it checks
 

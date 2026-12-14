@@ -111,6 +111,15 @@ codex plugin list
 
 Look for `installed, enabled`. If you see `not installed`, run the second command. Start a new thread in your project and ask “Is my app safe to launch?”
 
+**Command line** (the same scanners as the `guardmeerkat` command; the Guardmeerkat plugin in the Claude directory uses it)
+
+```bash
+uv tool install guardmeerkat   # or: pipx install guardmeerkat
+guardmeerkat scan . --history
+```
+
+`guardmeerkat --help` lists `scan`, `map`, `skills`, `watch` and `live`.
+
 **No agent at all** (the scanner is one Python file with zero dependencies)
 
 ```bash
